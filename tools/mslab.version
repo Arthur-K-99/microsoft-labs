@@ -1,0 +1,4 @@
+# Pinned MSLab release tag. Bump this line, then re-run tools\Get-MSLab.ps1
+# (and re-run Build-Lab.ps1 for any lab you want on the new version).
+# Releases: https://github.com/microsoft/MSLab/releases
+v26.06.1

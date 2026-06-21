@@ -1,0 +1,32 @@
+# ---------------------------------------------------------------------
+#  Run area: disposable, machine-specific. MSLab scripts, assembled run
+#  folders, parent disks, and deployed VMs all live here. Never commit.
+# ---------------------------------------------------------------------
+.run/
+
+# ---------------------------------------------------------------------
+#  Large binary lab artifacts (defense in depth — these should only ever
+#  exist under .run/ or an external ISO path, but ignore them anywhere).
+# ---------------------------------------------------------------------
+*.iso
+*.vhd
+*.vhdx
+*.avhdx
+*.msu
+*.cab
+*.wim
+ParentDisks/
+VMs/
+
+# ---------------------------------------------------------------------
+#  Personal / local tooling config (shared .claude config is fine to keep)
+# ---------------------------------------------------------------------
+.claude/settings.local.json
+
+# ---------------------------------------------------------------------
+#  OS / editor noise
+# ---------------------------------------------------------------------
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
