@@ -1,17 +1,19 @@
-$repoRoot = Split-Path -Parent $PSScriptRoot
-. (Join-Path $repoRoot 'tools\Common.ps1')
-
-function Assert-True([bool]$Condition, [string]$Message) {
-    if (-not $Condition) { throw $Message }
-}
-
-function Assert-Throws([scriptblock]$Action, [string]$Message) {
-    $threw = $false
-    try { & $Action } catch { $threw = $true }
-    if (-not $threw) { throw $Message }
-}
-
 Describe 'Lab tooling safety' {
+    BeforeAll {
+        $repoRoot = Split-Path -Parent $PSScriptRoot
+        . (Join-Path $repoRoot 'tools\Common.ps1')
+
+        function Assert-True([bool]$Condition, [string]$Message) {
+            if (-not $Condition) { throw $Message }
+        }
+
+        function Assert-Throws([scriptblock]$Action, [string]$Message) {
+            $threw = $false
+            try { & $Action } catch { $threw = $true }
+            if (-not $threw) { throw $Message }
+        }
+    }
+
     It 'accepts a conventional lab name' {
         Assert-LabName -Name '02-storage-spaces'
     }
@@ -51,6 +53,15 @@ Describe 'Lab tooling safety' {
 }
 
 Describe 'Repository validation' {
+    BeforeAll {
+        $repoRoot = Split-Path -Parent $PSScriptRoot
+        . (Join-Path $repoRoot 'tools\Common.ps1')
+
+        function Assert-True([bool]$Condition, [string]$Message) {
+            if (-not $Condition) { throw $Message }
+        }
+    }
+
     It 'parses every PowerShell source file' {
         $failures = @()
         Get-ChildItem -LiteralPath $repoRoot -Filter '*.ps1' -File -Recurse |
