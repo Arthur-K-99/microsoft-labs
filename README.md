@@ -10,7 +10,7 @@ This repo keeps a hard line between two things:
 
 | Layer | Where | In git? | What it holds |
 |-------|-------|---------|---------------|
-| **Source of truth** | the repo | ✅ yes | Declarative `LabConfig.ps1` files, docs, host-prep scripts, and the pinned MSLab version. Small, reviewable, deterministic. |
+| **Source of truth** | the repo | ✅ yes | Declarative `LabConfig.ps1` and `media.json` files, docs, host-prep scripts, and the pinned MSLab version/checksum. Small, reviewable, deterministic. |
 | **Run area** | `.run/` | ❌ ignored | A *disposable* working copy: the fetched MSLab scripts, assembled run folders, parent disks, and the actual VMs. Blow it away and rebuild anytime. |
 
 We never run MSLab directly in the repo — MSLab dumps gigabytes of parent disks,
@@ -30,10 +30,12 @@ microsoft-labs/
 │   └── mslab.md                # how MSLab works + how we pin it
 ├── tools/
 │   ├── mslab.version           # pinned MSLab release tag  (the pin)
+│   ├── mslab.sha256            # verified hash of the pinned release archive
 │   ├── Get-MSLab.ps1           # fetch the pinned MSLab release into .run/
 │   ├── Install-LabHost.ps1     # idempotent Hyper-V host prep
 │   ├── New-Lab.ps1             # scaffold a new lab from the template
-│   └── Build-Lab.ps1           # assemble a run folder for a lab
+│   ├── Build-Lab.ps1           # assemble a run folder for a lab
+│   └── Test-Lab.ps1            # validate configs and optional media hashes
 ├── labs/
 │   ├── _template/              # copy this to start a new lab
 │   └── 01-hello-lab/           # minimal smoke-test lab
@@ -69,6 +71,19 @@ tools\Build-Lab.ps1 -Name 01-hello-lab
 # -> creates .run\labs\01-hello-lab\
 ```
 
+If the run folder already exists, choose the lifecycle operation explicitly:
+
+```powershell
+# Update scripts + LabConfig without deleting generated state.
+tools\Build-Lab.ps1 -Name 01-hello-lab -Refresh
+
+# Full rebuild, including deletion of parent disks. Cleanup deployed VMs first.
+tools\Build-Lab.ps1 -Name 01-hello-lab -Purge
+```
+
+The plain build command refuses to overlay an existing run folder. `-Purge`
+also refuses to remove a run folder while deployed VM data is present.
+
 ### Phase 3 — run (inside the lab's run folder, elevated PowerShell)
 
 ```powershell
@@ -103,7 +118,7 @@ Conventions:
 
 - One folder per lab under `labs/`, numbered `NN-short-name`.
 - Each lab is self-contained: its own `LabConfig.ps1` (the declarative
-  definition) and `README.md` (purpose, topology, run/teardown notes).
+  definition), `media.json` (exact installation media), and `README.md`.
 - A unique `Prefix` per lab keeps VMs and switches isolated.
 - Parent disks are expensive to build and reusable — see `docs/mslab.md` for
   sharing them across labs instead of rebuilding per lab.
@@ -112,8 +127,18 @@ Conventions:
 
 What makes a lab here reproducible:
 
-1. **Pinned MSLab version** — `tools/mslab.version` (currently `v26.06.1`).
-2. **Pinned OS build** — exact ISO + cumulative update recorded in `docs/isos.md`.
+1. **Pinned MSLab archive** — version plus SHA-256 in `tools/mslab.version` and
+   `tools/mslab.sha256` (currently `v26.06.1`). Downloads are rejected if the
+   checksum differs.
+2. **Pinned OS media** — exact filename, image metadata, and SHA-256 in each
+   lab's `media.json`.
 3. **Declarative LabConfig** — the lab topology lives in source control.
 4. **Idempotent host prep** — `tools/Install-LabHost.ps1`.
 5. **Disposable run area** — clone → build → run, with nothing hand-tweaked.
+
+Validate the repository, or verify local media against the manifest:
+
+```powershell
+tools\Test-Lab.ps1
+tools\Test-Lab.ps1 -Name 01-hello-lab -MediaRoot C:\LabSources -Strict
+```

@@ -1,17 +1,17 @@
 # ISOs and updates
 
 ISOs and update packages are **never committed** — they are large and licensed.
-This file is the manifest: it records exactly which media a lab needs and where
-to put it, so the lab stays reproducible.
+Each lab's `media.json` is the machine-readable manifest. This page explains
+where to obtain and store the media.
 
 ## Where MSLab uses them
 
 `2_CreateParentDisks.ps1` opens a **file browser dialog** so you can point it at
 the ISO wherever it lives on your machine. No pre-staging required.
 
-The only rule: keep ISOs **outside the repo** (they are large and licensed).
-Anything matching `*.iso`, `*.msu`, `*.vhdx`, etc. is gitignored as a safety
-net, but prefer a dedicated folder on a fast drive, e.g.:
+The `ISOs\` folder at the repo root is a convenient local source directory.
+ISO files remain gitignored because they are large and licensed. An external
+folder on a fast drive is also supported, e.g.:
 
 ```
 C:\LabSources\         <- anywhere outside the repo is fine; this is just a suggestion
@@ -26,16 +26,31 @@ C:\LabSources\         <- anywhere outside the repo is fine; this is just a sugg
 - **Cumulative updates (MSU):** Microsoft Update Catalog —
   <https://www.catalog.update.microsoft.com/>
 
-## Manifest
+## Media manifests
 
-Record the exact media each lab is validated against. Pin the build number so a
-rebuild is byte-for-byte intentional.
+Record the exact media in `labs\<lab>\media.json`. A complete entry includes the
+filename, product, edition, language, architecture, exact build/servicing level,
+and SHA-256. Compute the hash from the media you actually used:
 
-| Lab            | OS / edition                  | ISO build                          | Cumulative update            | File name |
-|----------------|-------------------------------|------------------------------------|------------------------------|-----------|
-| _all / parent_ | Windows Server 2025, Core (Gen2) | 26100, June 2026 media (confirm exact revision via `winver`) | Slipstreamed into media (June 2026) | `en-us_windows_server_2025_updated_june_2026_x64_dvd_a2d68429.iso` |
-| 01-hello-lab   | (uses the shared parent)      | —                                  | —                            | — |
+```powershell
+Get-FileHash -Algorithm SHA256 C:\LabSources\<file.iso>
+```
 
-> Update this table whenever you add a lab that needs different media. The ISO
-> file name (with its `_updated_june_2026_` servicing tag) is itself the pin —
-> a media refresh with a different tag is a different, intentional rebuild.
+Paste the lowercase hash into `sha256`, then verify it at any time:
+
+```powershell
+tools\Test-Lab.ps1 -Name 01-hello-lab -MediaRoot C:\LabSources -Strict
+```
+
+`-Strict` fails when a checksum is missing. A filename alone is not a
+byte-for-byte pin.
+
+## Summary
+
+| Use | OS / edition | ISO build | File name | SHA-256 |
+|-----|--------------|-----------|-----------|---------|
+| Shared server parent disks / `01-hello-lab` | Windows Server 2025 | 26100, June 2026 media | `en-us_windows_server_2025_updated_june_2026_x64_dvd_a2d68429.iso` | `a12d94c66b92a3563a45e1edbc99861da5a46069bf0e6748d9000a47835d9be9` |
+| Available for future client VMs | Windows 11 Business editions, version 25H2, x64, en-US | 25H2 | `en-us_windows_11_business_editions_version_25h2_x64_dvd_41c521e7.iso` | `2b65df49334b64e9341dc404e9c527bf1b2a9a105e95314a347fd29ac9900581` |
+
+> Keep this table as a human-readable index, but treat each lab's `media.json`
+> and its SHA-256 as the source of truth.

@@ -1,4 +1,5 @@
 # Pinned MSLab release tag. Bump this line, then re-run tools\Get-MSLab.ps1
-# (and re-run Build-Lab.ps1 for any lab you want on the new version).
+# Update mslab.sha256 from the same archive, then re-run Get-MSLab.ps1 -Force
+# and Build-Lab.ps1 -Name <lab> -Refresh for labs you want on the new version.
 # Releases: https://github.com/microsoft/MSLab/releases
 v26.06.1

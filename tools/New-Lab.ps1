@@ -15,23 +15,32 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$Name
+    [Parameter(Mandatory)]
+    [ValidateScript({ $_ -cmatch '^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$' })]
+    [string]$Name
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'Common.ps1')
+
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $template = Join-Path $RepoRoot 'labs\_template'
-$dest     = Join-Path $RepoRoot "labs\$Name"
+$labsRoot = Join-Path $RepoRoot 'labs'
+
+Assert-LabName -Name $Name
+$dest = Assert-SafeChildPath -Root $labsRoot -Path (Join-Path $labsRoot $Name) -Description 'Lab destination'
 
 if (-not (Test-Path $template)) { throw "Template not found at $template" }
 if (Test-Path $dest)           { throw "Lab '$Name' already exists at $dest" }
 
 Copy-Item -Path $template -Destination $dest -Recurse
 
-Get-ChildItem -Path $dest -Recurse -File | ForEach-Object {
-    $content = Get-Content -Raw -Path $_.FullName
-    $content.Replace('__LABNAME__', $Name) | Set-Content -Path $_.FullName -Encoding UTF8 -NoNewline
+Get-ChildItem -LiteralPath $dest -Recurse -File |
+    Where-Object { $_.Extension -in '.md', '.ps1', '.psd1', '.psm1', '.json', '.txt', '.yml', '.yaml' } |
+    ForEach-Object {
+    $content = Read-Utf8Text -Path $_.FullName
+    Write-Utf8Text -Path $_.FullName -Content $content.Replace('__LABNAME__', $Name)
 }
 
 Write-Host "Created lab '$Name' at labs\$Name" -ForegroundColor Green
