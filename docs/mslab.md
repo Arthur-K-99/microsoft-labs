@@ -6,15 +6,17 @@ external dependency — not part of our source.
 
 ## How we pin it
 
-- The pinned release tag lives in [`tools/mslab.version`](../tools/mslab.version)
-  (currently `v26.06.1`).
+- The release tag and archive SHA-256 live in
+  [`tools/mslab.version`](../tools/mslab.version) and
+  [`tools/mslab.sha256`](../tools/mslab.sha256) (currently `v26.06.1`).
 - [`tools/Get-MSLab.ps1`](../tools/Get-MSLab.ps1) downloads that exact release
   and extracts its `Scripts\` folder to `.run\mslab\<tag>\Scripts` (gitignored).
 - MSLab's own MIT `License` is copied alongside the fetched scripts.
 
-**Bumping the version:** edit `tools/mslab.version`, run `tools\Get-MSLab.ps1`,
-then `tools\Build-Lab.ps1 -Name <lab> -Force` to re-assemble against the new
-release. Pinning means a lab that worked yesterday still works tomorrow.
+**Bumping the version:** download the new release archive, update both manifest
+files, then run `tools\Get-MSLab.ps1 -Force`. Refresh a lab with
+`tools\Build-Lab.ps1 -Name <lab> -Refresh`, or cleanup and use `-Purge` for a
+complete rebuild. The download is rejected unless its SHA-256 matches.
 
 ## The run-area model
 
@@ -49,7 +51,9 @@ tools\Build-Lab.ps1 -Name <lab>
 ```
 
 Assembles `.run\labs\<lab>\` from the pinned MSLab scripts + the lab's
-`LabConfig.ps1`. Safe to re-run with `-Force` to reset.
+`LabConfig.ps1`. A plain build creates a new run folder and refuses to overlay
+an existing one. Use `-Refresh` to preserve generated state, or cleanup the lab
+and use `-Purge` for a complete reset. `-Force` remains an alias for `-Purge`.
 
 ### Phase 3: run (inside the run folder, elevated PowerShell)
 

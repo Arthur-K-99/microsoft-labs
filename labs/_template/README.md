@@ -9,6 +9,10 @@
 
 ## Build & run
 
+First, describe every required ISO/update in `media.json`, including its
+SHA-256. Validate it with `tools\Test-Lab.ps1 -Name __LABNAME__ -MediaRoot
+C:\LabSources -Strict`.
+
 **Step 1 — from the repo root** (elevated PowerShell):
 
 ```powershell
@@ -40,4 +44,6 @@ no need to redo `2_CreateParentDisks.ps1`.
 ## Notes
 
 - Edit `LabConfig.ps1` to change the VM topology.
+- The checked-in password is for an isolated disposable lab only. Override it
+  before connecting the lab to any untrusted network.
 - Validated OS build: _record in docs\isos.md_.

@@ -9,6 +9,9 @@
 
 ## Build & run
 
+The required ISO and its SHA-256 are described in `media.json`. Verify the local
+copy with `tools\Test-Lab.ps1 -Name 01-hello-lab -MediaRoot ISOs -Strict`.
+
 **Step 1 — from the repo root** (elevated PowerShell):
 
 ```powershell
@@ -43,4 +46,6 @@ no need to redo `2_CreateParentDisks.ps1`.
 ## Notes
 
 - Set `ParentVHD` to match the disk you actually built in `ParentDisks\`.
+- `LS1setup!` is a public disposable-lab password. Do not reuse it or expose
+  this lab directly to an untrusted network.
 - Record the validated OS build in [../../docs/isos.md](../../docs/isos.md).
