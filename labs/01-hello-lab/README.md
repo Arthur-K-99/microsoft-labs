@@ -9,13 +9,21 @@
 
 ## Build & run
 
-The required ISO and its SHA-256 are described in `media.json`. Verify the local
-copy with `tools\Test-Lab.ps1 -Name 01-hello-lab -MediaRoot ISOs -Strict`.
+The required ISO, parent names, and SHA-256 are described in `media.json`.
+From an elevated repository-root PowerShell:
+
+```powershell
+.\tools\Lab.ps1 Status 01-hello-lab
+.\tools\Lab.ps1 Up 01-hello-lab -MediaRoot .\ISOs
+.\tools\Lab.ps1 Test 01-hello-lab -MediaRoot .\ISOs
+```
+
+### Manual MSLab checkpoints
 
 **Step 1 — from the repo root** (elevated PowerShell):
 
 ```powershell
-tools\Build-Lab.ps1 -Name 01-hello-lab
+.\tools\Build-Lab.ps1 -Name 01-hello-lab
 # assembles .run\labs\01-hello-lab\ from pinned scripts + this LabConfig.ps1
 ```
 
@@ -35,13 +43,15 @@ in Hyper-V Manager. That confirms the host, ISO, MSLab pin, and tooling are good
 ## Teardown and redeploy
 
 ```powershell
-cd .run\labs\01-hello-lab
-.\Cleanup.ps1
+.\tools\Lab.ps1 Cleanup 01-hello-lab
 ```
 
 Removes the VMs and virtual switches but leaves `ParentDisks\` intact.
-To get a fresh lab afterwards, just run `.\Deploy.ps1` again (~5–15 min) —
-no need to redo `2_CreateParentDisks.ps1`.
+To get a fresh lab afterwards, run `.\tools\Lab.ps1 Deploy 01-hello-lab` from
+the repo root; there is no need to redo parent-disk preparation.
+To discard the prepared run as well, use
+`.\tools\Lab.ps1 Purge 01-hello-lab` after cleanup. Linked shared parent disks
+remain available to later labs.
 
 ## Notes
 

@@ -27,7 +27,26 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $labsRoot = Join-Path $repoRoot 'labs'
 $errors = New-Object Collections.Generic.List[string]
 $warnings = New-Object Collections.Generic.List[string]
-$prefixOwners = @{}
+$prefixDefinitions = @()
+
+$allLabDirs = @(Get-ChildItem -LiteralPath $labsRoot -Directory | Where-Object { $_.Name -match '^\d{2}-' })
+foreach ($candidateLab in $allLabDirs) {
+    $candidateConfigPath = Join-Path $candidateLab.FullName 'LabConfig.ps1'
+    if (-not (Test-Path -LiteralPath $candidateConfigPath -PathType Leaf)) { continue }
+    try { $candidateConfig = & { . $candidateConfigPath; $LabConfig } } catch { continue }
+    if ($candidateConfig -isnot [Collections.IDictionary] -or -not $candidateConfig.Contains('Prefix') -or
+        -not $candidateConfig.Prefix) { continue }
+    $candidatePrefix = [string]$candidateConfig.Prefix
+    foreach ($existing in $prefixDefinitions) {
+        if ($candidatePrefix.Equals($existing.Prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $errors.Add("$($candidateLab.Name): Prefix '$candidatePrefix' is also used by $($existing.Lab)")
+        } elseif ($candidatePrefix.StartsWith($existing.Prefix, [StringComparison]::OrdinalIgnoreCase) -or
+            $existing.Prefix.StartsWith($candidatePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $errors.Add("$($candidateLab.Name): Prefix '$candidatePrefix' overlaps Prefix '$($existing.Prefix)' used by $($existing.Lab); lifecycle matching uses Prefix*")
+        }
+    }
+    $prefixDefinitions += [PSCustomObject]@{ Lab = $candidateLab.Name; Prefix = $candidatePrefix }
+}
 
 if ($Name) {
     Assert-LabName -Name $Name
@@ -69,22 +88,26 @@ foreach ($labDir in $labDirs) {
     if ($missingRequired) { continue }
     if (-not $config.Prefix) {
         $errors.Add("$($labDir.Name): Prefix cannot be empty")
-    } else {
-        if ($prefixOwners.ContainsKey($config.Prefix)) {
-            $errors.Add("$($labDir.Name): Prefix '$($config.Prefix)' is also used by $($prefixOwners[$config.Prefix])")
-        } else {
-            $prefixOwners[$config.Prefix] = $labDir.Name
-        }
+    } elseif ([string]$config.Prefix -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*-$') {
+        $errors.Add("$($labDir.Name): Prefix must be a wildcard-free name ending in '-' and containing only letters, numbers, dots, underscores, or hyphens")
     }
     if ($config.AdminPassword -eq 'LS1setup!') {
         $warnings.Add("$($labDir.Name): uses the public template password; keep this lab isolated")
     }
 
     $vmNames = @($config.VMs | ForEach-Object { $_.VMName })
+    $requiredParentVhds = @($config.VMs | ForEach-Object { $_.ParentVHD } | Where-Object { $_ } | Select-Object -Unique)
     if (@($vmNames | Where-Object { -not $_ }).Count) { $errors.Add("$($labDir.Name): every VM requires VMName") }
     if (@($vmNames | Group-Object | Where-Object Count -gt 1).Count) { $errors.Add("$($labDir.Name): VMName values must be unique") }
     foreach ($vm in $config.VMs) {
+        if ($vm.VMName -and [string]$vm.VMName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+            $errors.Add("$($labDir.Name): VMName '$($vm.VMName)' contains unsafe characters")
+        }
         if (-not $vm.ParentVHD) { $errors.Add("$($labDir.Name)/$($vm.VMName): ParentVHD is required") }
+        elseif ([IO.Path]::GetFileName([string]$vm.ParentVHD) -ne [string]$vm.ParentVHD -or
+            [IO.Path]::GetExtension([string]$vm.ParentVHD) -ne '.vhdx') {
+            $errors.Add("$($labDir.Name)/$($vm.VMName): ParentVHD must be a leaf .vhdx filename")
+        }
     }
 
     $mediaPath = Join-Path $labDir.FullName 'media.json'
@@ -101,6 +124,9 @@ foreach ($labDir in $labDirs) {
     if ($manifest.lab -ne $labDir.Name) { $errors.Add("$($labDir.Name): media.json lab must match its directory name") }
 
     $mediaIds = @{}
+    $parentDiskRecipes = @{}
+    $providedParentDisks = @{}
+    $serverMediaCount = 0
     foreach ($media in @($manifest.media)) {
         if (-not $media.id -or -not $media.fileName) {
             $errors.Add("$($labDir.Name): every media entry requires id and fileName")
@@ -115,6 +141,39 @@ foreach ($labDir in $labDirs) {
             $errors.Add("$($labDir.Name)/$($media.id): fileName must not contain a path")
             continue
         }
+        $mediaRole = if ($media.PSObject.Properties.Name -contains 'role') { [string]$media.role } else { '' }
+        $mediaType = if ($media.PSObject.Properties.Name -contains 'type') { [string]$media.type } else { '' }
+        if ($mediaRole) {
+            if ($mediaRole -notin 'server', 'client', 'support') {
+                $errors.Add("$($labDir.Name)/$($media.id): role must be server, client, or support")
+            }
+            if ($mediaRole -eq 'server') { $serverMediaCount++ }
+            if ($mediaRole -eq 'server' -and $mediaType -ne 'iso') {
+                $errors.Add("$($labDir.Name)/$($media.id): server media must have type 'iso'")
+            }
+        }
+        $providedParents = @(if ($media.PSObject.Properties.Name -contains 'providesParentDisks') {
+            @($media.providesParentDisks)
+        })
+        if ($providedParents.Count -and $mediaRole -ne 'server') {
+            $errors.Add("$($labDir.Name)/$($media.id): providesParentDisks is valid only for server media")
+        }
+        if ($mediaRole -eq 'server' -and -not $providedParents.Count) {
+            $errors.Add("$($labDir.Name)/$($media.id): server media requires providesParentDisks")
+        }
+        foreach ($providedParent in $providedParents) {
+            $providedName = [string]$providedParent
+            if (-not $providedName -or [IO.Path]::GetFileName($providedName) -ne $providedName -or
+                [IO.Path]::GetExtension($providedName) -ne '.vhdx') {
+                $errors.Add("$($labDir.Name)/$($media.id): providesParentDisks entries must be leaf .vhdx names")
+                continue
+            }
+            if ($providedParentDisks.ContainsKey($providedName)) {
+                $errors.Add("$($labDir.Name): duplicate provided parent disk '$providedName'")
+            } else {
+                $providedParentDisks[$providedName] = $media.id
+            }
+        }
         if (-not $media.sha256) {
             $message = "$($labDir.Name)/$($media.id): SHA-256 is pending"
             if ($Strict) { $errors.Add($message) } else { $warnings.Add($message) }
@@ -127,9 +186,56 @@ foreach ($labDir in $labDirs) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
                 $errors.Add("$($labDir.Name)/$($media.id): media not found at $file")
             } elseif ($media.sha256) {
+                Write-Host "$($labDir.Name)/$($media.id): verifying SHA-256 for $($media.fileName)..." -ForegroundColor DarkGray
                 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
                 if ($actual -ne $media.sha256) { $errors.Add("$($labDir.Name)/$($media.id): checksum mismatch") }
             }
+        }
+
+        $recipe = if ($media.PSObject.Properties.Name -contains 'parentDisk') { $media.parentDisk } else { $null }
+        if ($recipe) {
+            if ($mediaType -ne 'iso') {
+                $errors.Add("$($labDir.Name)/$($media.id): parentDisk recipes require media type 'iso'")
+            }
+            $recipeFileName = if ($recipe.PSObject.Properties.Name -contains 'fileName') { [string]$recipe.fileName } else { '' }
+            $recipeImageName = if ($recipe.PSObject.Properties.Name -contains 'imageName') { [string]$recipe.imageName } else { '' }
+            $recipeSizeValue = if ($recipe.PSObject.Properties.Name -contains 'sizeGB') { $recipe.sizeGB } else { $null }
+            if (-not $recipeFileName -or -not $recipeImageName) {
+                $errors.Add("$($labDir.Name)/$($media.id): parentDisk requires fileName and imageName")
+                continue
+            }
+            if ([IO.Path]::GetFileName($recipeFileName) -ne $recipeFileName -or
+                [IO.Path]::GetExtension($recipeFileName) -ne '.vhdx') {
+                $errors.Add("$($labDir.Name)/$($media.id): parentDisk.fileName must be a leaf .vhdx name")
+            }
+            $sizeGB = 0
+            if ($recipe.PSObject.Properties.Name -contains 'sizeGB' -and
+                (-not [int]::TryParse([string]$recipeSizeValue, [ref]$sizeGB) -or $sizeGB -lt 1 -or $sizeGB -gt 2040)) {
+                $errors.Add("$($labDir.Name)/$($media.id): parentDisk.sizeGB must be an integer from 1 through 2040")
+            }
+            if ($parentDiskRecipes.ContainsKey($recipeFileName)) {
+                $errors.Add("$($labDir.Name): duplicate parent-disk recipe '$recipeFileName'")
+            } else {
+                $parentDiskRecipes[$recipeFileName] = $media.id
+            }
+            if ($requiredParentVhds -notcontains $recipeFileName) {
+                $errors.Add("$($labDir.Name)/$($media.id): parent disk '$recipeFileName' is not referenced by LabConfig.ps1")
+            }
+        }
+    }
+
+    if (@($manifest.media).Count -and $serverMediaCount -ne 1) {
+        $errors.Add("$($labDir.Name): media.json must identify exactly one entry with role 'server'")
+    }
+    foreach ($recipeName in $parentDiskRecipes.Keys) {
+        if ($providedParentDisks.ContainsKey([string]$recipeName)) {
+            $errors.Add("$($labDir.Name): parent disk '$recipeName' is declared by both parentDisk and providesParentDisks")
+        }
+    }
+    foreach ($requiredParent in $requiredParentVhds) {
+        if (-not $parentDiskRecipes.ContainsKey([string]$requiredParent) -and
+            -not $providedParentDisks.ContainsKey([string]$requiredParent)) {
+            $errors.Add("$($labDir.Name): ParentVHD '$requiredParent' has no media.json parentDisk recipe or server providesParentDisks declaration")
         }
     }
 }
