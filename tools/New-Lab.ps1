@@ -44,4 +44,6 @@ Get-ChildItem -LiteralPath $dest -Recurse -File |
 }
 
 Write-Host "Created lab '$Name' at labs\$Name" -ForegroundColor Green
-Write-Host "Next: edit labs\$Name\LabConfig.ps1, then run  tools\Build-Lab.ps1 -Name $Name"
+Write-Host "Next: edit LabConfig.ps1 and media.json, then run:" -ForegroundColor Cyan
+Write-Host "  .\tools\Lab.ps1 Status $Name"
+Write-Host "  .\tools\Lab.ps1 Up $Name -MediaRoot .\ISOs"

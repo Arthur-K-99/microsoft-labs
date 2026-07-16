@@ -6,8 +6,9 @@ where to obtain and store the media.
 
 ## Where MSLab uses them
 
-`2_CreateParentDisks.ps1` opens a **file browser dialog** so you can point it at
-the ISO wherever it lives on your machine. No pre-staging required.
+The lifecycle runner resolves exact filenames from `media.json` under the
+supplied `-MediaRoot`, verifies their hashes, and passes the Server ISO directly
+to MSLab. The manual `2_CreateParentDisks.ps1` path still opens a file browser.
 
 The `ISOs\` folder at the repo root is a convenient local source directory.
 ISO files remain gitignored because they are large and licensed. An external
@@ -45,12 +46,33 @@ tools\Test-Lab.ps1 -Name 01-hello-lab -MediaRoot C:\LabSources -Strict
 `-Strict` fails when a checksum is missing. A filename alone is not a
 byte-for-byte pin.
 
+Every runnable lab identifies exactly one entry with `"role": "server"` and
+lists the MSLab VHDX names it supplies in `providesParentDisks`. This makes a
+mistyped `ParentVHD` fail before DC hydration begins.
+Client media that must produce a reusable VHDX adds a noninteractive recipe:
+
+```json
+{
+  "role": "client",
+  "fileName": "windows-client.iso",
+  "sha256": "<64 lowercase hex characters>",
+  "parentDisk": {
+    "fileName": "WinClient_G2.vhdx",
+    "imageName": "Windows 11 Enterprise",
+    "sizeGB": 127
+  }
+}
+```
+
+`imageName` must exactly match an image in `sources\install.wim`, and the VHDX
+filename must be referenced by a VM's `ParentVHD` in `LabConfig.ps1`.
+
 ## Summary
 
 | Use | OS / edition | ISO build | File name | SHA-256 |
 |-----|--------------|-----------|-----------|---------|
 | Shared server parent disks / `01-hello-lab` | Windows Server 2025 | 26100, June 2026 media | `en-us_windows_server_2025_updated_june_2026_x64_dvd_a2d68429.iso` | `a12d94c66b92a3563a45e1edbc99861da5a46069bf0e6748d9000a47835d9be9` |
-| Available for future client VMs | Windows 11 Business editions, version 25H2, x64, en-US | 25H2 | `en-us_windows_11_business_editions_version_25h2_x64_dvd_41c521e7.iso` | `2b65df49334b64e9341dc404e9c527bf1b2a9a105e95314a347fd29ac9900581` |
+| `02-win11-domain-client` | Windows 11 Business editions, version 25H2, x64, en-US | 25H2 | `en-us_windows_11_business_editions_version_25h2_x64_dvd_41c521e7.iso` | `2b65df49334b64e9341dc404e9c527bf1b2a9a105e95314a347fd29ac9900581` |
 
 > Keep this table as a human-readable index, but treat each lab's `media.json`
 > and its SHA-256 as the source of truth.

@@ -9,6 +9,9 @@ external dependency — not part of our source.
 - The release tag and archive SHA-256 live in
   [`tools/mslab.version`](../tools/mslab.version) and
   [`tools/mslab.sha256`](../tools/mslab.sha256) (currently `v26.06.1`).
+- MSLab downloads `Convert-WindowsImage.ps1` separately during prerequisites;
+  [`tools/convert-windows-image.sha256`](../tools/convert-windows-image.sha256)
+  pins that executable helper before either Server or client parent creation.
 - [`tools/Get-MSLab.ps1`](../tools/Get-MSLab.ps1) downloads that exact release
   and extracts its `Scripts\` folder to `.run\mslab\<tag>\Scripts` (gitignored).
 - MSLab's own MIT `License` is copied alongside the fetched scripts.
@@ -27,14 +30,71 @@ disposable run folder:
 .run\labs\<lab>\
 ├── 1_Prereq.ps1            \
 ├── 2_CreateParentDisks.ps1  |  pinned MSLab scripts
-├── Deploy.ps1               |  (renamed from 3_Deploy.ps1 by 2_CreateParentDisks)
+├── 3_Deploy.ps1             |  renamed to Deploy.ps1 by 2_CreateParentDisks
 ├── Cleanup.ps1             /
 ├── LabConfig.ps1           <- copied from labs\<lab>\LabConfig.ps1
-├── ParentDisks\            <- built by 2_CreateParentDisks (large, gitignored)
+├── LabContent\             <- staged lab-owned hooks/docs/config
+├── .lab-state.json         <- preparation inputs + artifact provenance
+├── .lab-deployment-attempt.json <- trusted resume record while deployment runs
+├── .lab-deployment.json    <- successful deployment/configuration record
+├── ParentDisks\            <- junction to .run\parent-disks by default
 └── <VM folders>            <- created by Deploy.ps1
 ```
 
-## Three-phase workflow
+## Lifecycle front door
+
+`tools\Lab.ps1` keeps everyday work at the repository root while preserving
+MSLab's original stages underneath:
+
+| Action | Purpose |
+|--------|---------|
+| `Status` | Inspect config drift, parent disks, preparation, deployment artifacts, and the exact next command. |
+| `Prepare` | Strictly verify media, assemble/resume the run, create declared parents, and hydrate the DC. |
+| `Deploy` | Refuse stale or incomplete state, then invoke MSLab deployment. |
+| `Up` | Run `Prepare` followed by `Deploy`; completed preparation checkpoints are reused. |
+| `Test` | Validate source/media and run a lab-owned acceptance hook when present. |
+| `Cleanup` | Invoke MSLab teardown without changing directories. |
+| `Purge` | When undeployed, delete the disposable run folder while preserving linked shared parent disks. |
+
+Preparation appends machine-local settings only to the ignored runtime copy of
+`LabConfig.ps1`: the exact manifest-selected Server ISO plus MSLab's automatic
+cleanup/window-close switches. `.lab-state.json` records hashes and provenance,
+but status always verifies the actual files as well. The checked-in source is
+never rewritten with host-specific paths.
+
+Every manifest-declared shared parent receives a small provenance record under
+`ParentDisks\.metadata\`, including the Server parents created by MSLab and
+client parents created from an explicit recipe. Reusing the same VHDX filename
+with different source media, image name, or size is rejected instead of
+silently sharing the wrong OS.
+
+An interrupted deployment is deliberately not guessed at from folders alone.
+`Status` calls a deployment live-verified only after a successful elevated
+Hyper-V query; otherwise it distinguishes recorded/unverified state from
+partial or stale artifacts. `Deploy` writes a provenance record before MSLab
+starts; `Deploy -Incremental` is allowed only when that attempt or a prior
+successful deployment authenticates the existing artifacts. Legacy/unverified
+VMs require `Cleanup` instead of being silently certified as current. Cleanup
+independently verifies the runtime prefix, configuration provenance, and pinned
+MSLab scripts.
+
+Cleanup is the normal teardown because it retains preparation checkpoints for
+fast redeployment. `Lab.ps1 Purge <lab>` is the separate from-scratch reset:
+run Cleanup first when deployment evidence exists. Purge requires elevated
+Hyper-V safety checks, prompts before deleting `.run\labs\<lab>`, and leaves
+that run folder absent. `-WhatIf` previews it and `-Confirm:$false` deliberately
+suppresses the prompt. A linked shared `ParentDisks` target survives; deleting
+an isolated run-local parent directory requires `-DeleteIsolatedParentDisks`.
+
+Builds also stage the complete lab definition under `LabContent\`. Advanced
+labs may define `scripts\Configure.ps1` (run from the staged copy after deploy)
+and `tests\Test-Lab.ps1` (run from checked-in source by the `Test` action). The
+lifecycle wrappers pass `-RunPath` to both hooks. The complete `scripts\` tree
+is fingerprinted, so changes to helper or policy files cannot be hidden behind
+an unchanged `Configure.ps1`; refresh preparation and resume deployment to
+apply them.
+
+## Three-phase workflow (manual checkpoints)
 
 Working directory matters. The rule is simple:
 
@@ -53,7 +113,10 @@ tools\Build-Lab.ps1 -Name <lab>
 Assembles `.run\labs\<lab>\` from the pinned MSLab scripts + the lab's
 `LabConfig.ps1`. A plain build creates a new run folder and refuses to overlay
 an existing one. Use `-Refresh` to preserve generated state, or cleanup the lab
-and use `-Purge` for a complete reset. `-Force` remains an alias for `-Purge`.
+and use `-Purge` for a guarded delete-and-rebuild. That legacy shortcut routes
+through `Lab.ps1 Purge`, including elevation, Hyper-V checks, and confirmation;
+`-Force` remains an alias for `-Purge`. Shared parent disks are outside the run
+folder and survive either operation.
 
 ### Phase 3: run (inside the run folder, elevated PowerShell)
 
@@ -84,7 +147,25 @@ you want a fresh lab.
 ## Reusing parent disks across labs
 
 Parent disks are expensive to build and identical across labs that use the same
-OS. To avoid rebuilding per lab, build them once and point other labs at the
-shared copy — either by copying the built `ParentDisks\` into a new run folder
-before `Deploy.ps1`, or via MSLab's parent-disk path settings in `LabConfig.ps1`.
-Record the OS build you built against in [isos.md](isos.md).
+OS. `Build-Lab.ps1` creates a directory junction from each new run folder's
+`ParentDisks\` to `.run\parent-disks`. MSLab continues using its expected local
+path while every lab sees the same VHD files.
+
+Seed the store from an older isolated run without copying multi-gigabyte VHDs:
+
+```powershell
+tools\Initialize-ParentDiskStore.ps1 `
+  -SourcePath .run\labs\01-hello-lab\ParentDisks
+```
+
+The script creates NTFS hard links, so both old and shared paths remain valid
+and consume only one file's worth of storage. Source and store must be on the
+same NTFS volume. New parent disks created through any linked lab immediately
+appear in the shared store.
+
+Use `Build-Lab.ps1 -Name <lab> -IsolatedParentDisks` for a lab that intentionally
+needs private parents. A purge deletes isolated parents, but always detaches a
+shared-store junction before recursively deleting the run folder.
+
+Record the exact source media and hash in the lab's `media.json`; see
+[isos.md](isos.md).
