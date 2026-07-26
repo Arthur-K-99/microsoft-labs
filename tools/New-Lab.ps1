@@ -47,3 +47,4 @@ Write-Host "Created lab '$Name' at labs\$Name" -ForegroundColor Green
 Write-Host "Next: edit LabConfig.ps1 and media.json, then run:" -ForegroundColor Cyan
 Write-Host "  .\tools\Lab.ps1 Status $Name"
 Write-Host "  .\tools\Lab.ps1 Up $Name -MediaRoot .\ISOs"
+Write-Host "After deployment, follow labs\$Name\LEARN.md one exercise at a time."

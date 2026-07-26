@@ -2,6 +2,16 @@
 
 > Minimal smoke test — proves the whole pipeline works end to end.
 
+## Learning boundary
+
+This is an infrastructure smoke test, not a product-configuration lesson.
+Automation is expected to complete the DC and joined management-VM setup
+because the thing being tested is the lab lifecycle itself. Later labs reuse
+this foundation but leave their stated technology for the learner.
+
+See the repository [learning model](../../docs/learning-model.md).
+Use [LEARN.md](LEARN.md) for the short guided exercise.
+
 ## What it deploys
 
 - **DC** — domain controller, provisioned automatically by MSLab.

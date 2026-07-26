@@ -86,6 +86,18 @@ foreach ($labDir in $labDirs) {
         }
     }
     if ($missingRequired) { continue }
+    $credentialEnvironmentVariable = $null
+    if ($config.Contains('CredentialEnvironmentVariable')) {
+        try {
+            $credentialEnvironmentVariable = Get-LabCredentialEnvironmentVariable -LabConfig $config
+        } catch {
+            $errors.Add("$($labDir.Name): $($_.Exception.Message)")
+        }
+    }
+    if (($null -eq $config.AdminPassword -or [string]::IsNullOrEmpty([string]$config.AdminPassword)) -and
+        -not $credentialEnvironmentVariable) {
+        $errors.Add("$($labDir.Name): AdminPassword cannot be null or empty unless a safe CredentialEnvironmentVariable is declared")
+    }
     if (-not $config.Prefix) {
         $errors.Add("$($labDir.Name): Prefix cannot be empty")
     } elseif ([string]$config.Prefix -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*-$') {
@@ -180,15 +192,31 @@ foreach ($labDir in $labDirs) {
         } elseif ($media.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
             $errors.Add("$($labDir.Name)/$($media.id): invalid SHA-256")
         }
+        $expectedByteLength = $null
+        if ($media.PSObject.Properties.Name -contains 'byteLength') {
+            $parsedByteLength = 0L
+            if (-not [long]::TryParse([string]$media.byteLength, [ref]$parsedByteLength) -or
+                $parsedByteLength -lt 0) {
+                $errors.Add("$($labDir.Name)/$($media.id): byteLength must be a nonnegative integer")
+            } else {
+                $expectedByteLength = $parsedByteLength
+            }
+        }
 
         if ($MediaRoot) {
             $file = Join-Path $MediaRoot $media.fileName
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
                 $errors.Add("$($labDir.Name)/$($media.id): media not found at $file")
-            } elseif ($media.sha256) {
-                Write-Host "$($labDir.Name)/$($media.id): verifying SHA-256 for $($media.fileName)..." -ForegroundColor DarkGray
-                $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-                if ($actual -ne $media.sha256) { $errors.Add("$($labDir.Name)/$($media.id): checksum mismatch") }
+            } else {
+                if ($null -ne $expectedByteLength -and
+                    (Get-Item -LiteralPath $file).Length -ne $expectedByteLength) {
+                    $errors.Add("$($labDir.Name)/$($media.id): byte-length mismatch")
+                }
+                if ($media.sha256) {
+                    Write-Host "$($labDir.Name)/$($media.id): verifying SHA-256 for $($media.fileName)..." -ForegroundColor DarkGray
+                    $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+                    if ($actual -ne $media.sha256) { $errors.Add("$($labDir.Name)/$($media.id): checksum mismatch") }
+                }
             }
         }
 

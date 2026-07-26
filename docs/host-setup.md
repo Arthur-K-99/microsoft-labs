@@ -2,6 +2,10 @@
 
 The lab host runs Hyper-V and nests the lab VMs inside it.
 
+Host preparation is deliberately automated prerequisite work. It gives the
+learner a reliable place to start; it is not allowed to configure the
+technology taught inside a lab. See [learning-model.md](learning-model.md).
+
 ## Requirements
 
 - **OS:** Windows 11 Pro/Enterprise, Windows 10 Pro/Enterprise, or Windows Server.
@@ -36,3 +40,5 @@ Set-VMProcessor -VMName <thisHostVM> -ExposeVirtualizationExtensions $true
 ```
 
 After the host is ready, continue with [mslab.md](mslab.md) and [isos.md](isos.md).
+After deployment, use [vm-access.md](vm-access.md) for Hyper-V GUI access and
+the VMConnect sign-in clipboard workflow.

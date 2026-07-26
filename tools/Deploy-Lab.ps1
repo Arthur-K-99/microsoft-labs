@@ -5,7 +5,19 @@
 .DESCRIPTION
     Verifies preparation artifacts, parent disks, and configuration freshness,
     then invokes the pinned MSLab Deploy.ps1 in an isolated child process.
-    A deployed lab is a no-op unless -Incremental is supplied.
+    A deployed lab is a no-op unless -Incremental is supplied. Incremental
+    deployment is accepted only when lifecycle evidence proves that the
+    existing topology is the expected deployment; it then resumes the
+    lab-owned configuration hook without redeploying the VMs.
+
+    Run Lab.ps1 Up rather than calling this script directly when source hooks
+    changed, because Up restages current LabContent before this verification.
+    Do not use incremental mode to adopt manually repaired guests.
+
+.PARAMETER Incremental
+    Resume the configuration hook on a lifecycle-verified existing deployment.
+    Remote authentication by the hook is not itself proof that the guest token
+    has the authorization required by that hook.
 #>
 #Requires -Version 5.1
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
@@ -35,6 +47,10 @@ $preparationStatePath = Join-Path $runDir '.lab-state.json'
 $overrideMarker = '# BEGIN microsoft-labs runtime overrides'
 
 & (Join-Path $PSScriptRoot 'Test-Lab.ps1') -Name $Name
+
+$sourceDefinition = & { param($Path) . $Path; $LabConfig } $sourceConfig
+$credentialEnvironment = Get-LabCredentialEnvironment -LabConfig $sourceDefinition `
+    -RunDirectory $runDir -RequireCredential
 
 foreach ($required in $sourceConfig, $manifestPath, $runtimeConfig, $deployScript, $dcArchive, $preparationStatePath) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
@@ -92,8 +108,11 @@ if ($preparationState.schemaVersion -ne 1 -or $preparationState.lab -ne $Name -o
     throw "Lab source, media manifest, or MSLab pin changed after preparation. Run Status and prepare a current run before deploying."
 }
 
-$LabConfig = $null
-. $runtimeConfig
+$LabConfig = Invoke-WithEnvironmentVariables -EnvironmentVariables $credentialEnvironment -ScriptBlock {
+    param($Path)
+    . $Path
+    $LabConfig
+} -ArgumentList @($runtimeConfig)
 $parentDiskDir = Join-Path $runDir 'ParentDisks'
 $expectedParents = @($LabConfig.VMs | ForEach-Object { $_.ParentVHD } | Where-Object { $_ } | Select-Object -Unique)
 if ((@($preparationState.parentDisks | Sort-Object) -join '|') -ne
@@ -107,6 +126,40 @@ $missingParents = @($expectedParents | Where-Object {
 if ($missingParents.Count) { throw "Required parent disks are missing: $($missingParents -join ', ')" }
 
 $manifest = Read-Utf8Text -Path $manifestPath | ConvertFrom-Json
+$supportManifestEntries = @($manifest.media | Where-Object {
+    $_.PSObject.Properties.Name -contains 'role' -and $_.role -eq 'support'
+})
+$currentSupportMedia = @(Get-AuthenticatedLabSupportMedia -Manifest $manifest -RunDirectory $runDir)
+$recordedSupportMedia = @()
+if ($stateProperties -contains 'supportMedia') {
+    if ($null -eq $preparationState.supportMedia) {
+        throw "Preparation state has an invalid supportMedia record. Run Prepare again before deploying."
+    }
+    $recordedSupportMedia = @($preparationState.supportMedia)
+    foreach ($record in $recordedSupportMedia) {
+        if ($null -eq $record) {
+            throw "Preparation state has an invalid supportMedia record. Run Prepare again before deploying."
+        }
+        $recordProperties = @($record.PSObject.Properties.Name)
+        if ($recordProperties -notcontains 'fileName' -or $recordProperties -notcontains 'sha256' -or
+            [string]$record.sha256 -notmatch '^[a-fA-F0-9]{64}$') {
+            throw "Preparation state has an invalid supportMedia record. Run Prepare again before deploying."
+        }
+    }
+} elseif ($supportManifestEntries.Count) {
+    throw "Preparation state does not authenticate the staged support media. Run Prepare again before deploying."
+}
+$currentSupportKey = @($currentSupportMedia |
+    Sort-Object { [string]$_.fileName } | ForEach-Object {
+    '{0}={1}' -f $_.fileName, ([string]$_.sha256).ToLowerInvariant()
+}) -join '|'
+$recordedSupportKey = @($recordedSupportMedia |
+    Sort-Object { [string]$_.fileName } | ForEach-Object {
+    '{0}={1}' -f $_.fileName, ([string]$_.sha256).ToLowerInvariant()
+}) -join '|'
+if ($currentSupportKey -cne $recordedSupportKey) {
+    throw "Staged support media does not match preparation state. Run Prepare again before deploying."
+}
 $currentRecipeMetadata = @(
     foreach ($media in @($manifest.media)) {
         $metadataNames = @()
@@ -148,7 +201,7 @@ $stagedScriptsDirectory = Join-Path $runDir 'LabContent\scripts'
 $sourceScriptContentHash = Get-DirectoryContentSha256 -Path $sourceScriptsDirectory
 $stagedScriptContentHash = Get-DirectoryContentSha256 -Path $stagedScriptsDirectory
 if ($sourceScriptContentHash -ne $stagedScriptContentHash) {
-    throw "Lab-owned scripts changed after preparation. Run .\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs -Refresh, then Deploy with -Incremental if VMs already exist."
+    throw "Lab-owned scripts changed after preparation. Run .\tools\Lab.ps1 Up $Name -MediaRoot .\ISOs -Incremental to restage them and safely resume."
 }
 $sourceConfigureScript = Join-Path $labSource 'scripts\Configure.ps1'
 $configureScript = Join-Path $runDir 'LabContent\scripts\Configure.ps1'
@@ -159,7 +212,7 @@ $configureScriptHash = if (Test-Path -LiteralPath $configureScript -PathType Lea
     (Get-FileHash -LiteralPath $configureScript -Algorithm SHA256).Hash
 } else { $null }
 if ($sourceConfigureScriptHash -ne $configureScriptHash) {
-    throw "The lab-owned Configure.ps1 changed after preparation. Run .\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs -Refresh, then Deploy with -Incremental if VMs already exist."
+    throw "The lab-owned Configure.ps1 changed after preparation. Run .\tools\Lab.ps1 Up $Name -MediaRoot .\ISOs -Incremental to restage it and safely resume."
 }
 $deploymentStatePath = Join-Path $runDir '.lab-deployment.json'
 $deploymentAttemptPath = Join-Path $runDir '.lab-deployment-attempt.json'
@@ -189,7 +242,9 @@ if (Test-Path -LiteralPath $deploymentStatePath -PathType Leaf) {
     }
 }
 
-$deploymentAttemptCurrent = $false
+$deploymentAttemptBaseCurrent = $false
+$recordedAttempt = $null
+$attemptProperties = @()
 if (Test-Path -LiteralPath $deploymentAttemptPath -PathType Leaf) {
     try { $recordedAttempt = Read-Utf8Text -Path $deploymentAttemptPath | ConvertFrom-Json } catch {
         $recordedAttempt = $null
@@ -197,14 +252,12 @@ if (Test-Path -LiteralPath $deploymentAttemptPath -PathType Leaf) {
     }
     if ($recordedAttempt) {
         $attemptProperties = @($recordedAttempt.PSObject.Properties.Name)
-        $deploymentAttemptCurrent =
+        $deploymentAttemptBaseCurrent =
             $attemptProperties -contains 'schemaVersion' -and $recordedAttempt.schemaVersion -eq 1 -and
             $attemptProperties -contains 'lab' -and $recordedAttempt.lab -eq $Name -and
             $attemptProperties -contains 'sourceConfigSha256' -and $recordedAttempt.sourceConfigSha256 -eq $currentConfigHash -and
             $attemptProperties -contains 'runtimeConfigSha256' -and $recordedAttempt.runtimeConfigSha256 -eq $currentRuntimeConfigHash -and
             $attemptProperties -contains 'deployScriptSha256' -and $recordedAttempt.deployScriptSha256 -eq $currentDeployScriptHash -and
-            $attemptProperties -contains 'configureScriptSha256' -and $recordedAttempt.configureScriptSha256 -eq $configureScriptHash -and
-            $attemptProperties -contains 'scriptContentSha256' -and $recordedAttempt.scriptContentSha256 -eq $stagedScriptContentHash -and
             $attemptProperties -contains 'expectedVMs' -and
             (@($recordedAttempt.expectedVMs | Sort-Object) -join '|') -eq (@($expectedVmNames | Sort-Object) -join '|')
     }
@@ -216,12 +269,32 @@ if (-not $WhatIfPreference) {
     if (-not (Get-Command Get-VM -ErrorAction SilentlyContinue)) {
         throw 'The Hyper-V PowerShell module is unavailable.'
     }
-    foreach ($expectedVmName in $expectedVmNames) {
-        if (Get-VM -Name $expectedVmName -ErrorAction SilentlyContinue) { $registeredVmNames += $expectedVmName }
-    }
+    $registeredVmNames = @(Get-VM -ErrorAction Stop |
+        Where-Object { $expectedVmNames -contains $_.Name } |
+        ForEach-Object { [string]$_.Name })
 }
 $artifactsComplete = -not $expectedVmFolders.Count -or $presentVmFolders.Count -eq $expectedVmFolders.Count
 $vmsComplete = $WhatIfPreference -or $registeredVmNames.Count -eq $expectedVmNames.Count
+$deployLog = Join-Path $runDir 'Deploy.log'
+$recordedDeployLogSha256 = if ($attemptProperties -contains 'deployLogSha256') {
+    [string]$recordedAttempt.deployLogSha256
+} else { $null }
+$recordedAttemptStartedAtUtc = if ($attemptProperties -contains 'startedAtUtc') {
+    [string]$recordedAttempt.startedAtUtc
+} else { $null }
+$deploymentAttemptInfrastructureReady =
+    $deploymentAttemptBaseCurrent -and
+    $artifactsComplete -and
+    $vmsComplete -and
+    (Test-LabDeploymentTranscript -Path $deployLog `
+        -StartedAtUtc $recordedAttemptStartedAtUtc `
+        -ExpectedSha256 $recordedDeployLogSha256)
+$configureOnlyResume =
+    $Incremental -and
+    $artifactsComplete -and
+    $vmsComplete -and
+    ($deploymentResumeTrusted -or $deploymentAttemptInfrastructureReady)
+
 if ($deploymentStateCurrent -and $artifactsComplete -and $vmsComplete -and -not $Incremental) {
     Write-Host "Lab '$Name' is already deployed and configured; nothing to do." -ForegroundColor Green
     Write-Host ("Use .\tools\Lab.ps1 Test {0}, or Cleanup before a clean redeployment." -f $Name) -ForegroundColor Cyan
@@ -233,17 +306,32 @@ $hasPartialState = $presentVmFolders.Count -or $registeredVmNames.Count -or
 if ($hasPartialState -and -not $Incremental) {
     throw "Lab '$Name' has existing deployment state. Use Cleanup for a clean deployment; use Deploy -Incremental only when Status identifies a trusted lifecycle resume."
 }
-if ($hasPartialState -and $Incremental -and -not ($deploymentResumeTrusted -or $deploymentAttemptCurrent)) {
+if ($hasPartialState -and $Incremental -and
+    -not ($deploymentResumeTrusted -or $deploymentAttemptBaseCurrent)) {
     throw "Lab '$Name' has legacy or unverified deployment artifacts with no current lifecycle resume record. Cleanup is required before deployment."
 }
+if ($Incremental -and $deploymentAttemptBaseCurrent -and
+    $artifactsComplete -and $vmsComplete -and
+    -not ($deploymentResumeTrusted -or $deploymentAttemptInfrastructureReady)) {
+    throw "The existing VM deployment is complete, but its MSLab success transcript cannot be authenticated. No deployment action was taken; inspect $deployLog before choosing Cleanup."
+}
 
-if (-not $PSCmdlet.ShouldProcess($Name, 'Deploy Hyper-V lab virtual machines and switches')) { return }
+$deploymentAction = if ($configureOnlyResume) {
+    'Resume lab-owned configuration on the existing Hyper-V virtual machines'
+} else {
+    'Deploy Hyper-V lab virtual machines and switches'
+}
+if (-not $PSCmdlet.ShouldProcess($Name, $deploymentAction)) { return }
 
-Write-Host "Deploying '$Name' from $runDir" -ForegroundColor Cyan
+$attemptStartedAtUtc = if ($configureOnlyResume -and $recordedAttemptStartedAtUtc) {
+    $recordedAttemptStartedAtUtc
+} else {
+    [DateTime]::UtcNow.ToString('o')
+}
 $deploymentAttempt = [ordered]@{
     schemaVersion = 1
     lab = $Name
-    startedAtUtc = [DateTime]::UtcNow.ToString('o')
+    startedAtUtc = $attemptStartedAtUtc
     sourceConfigSha256 = $currentConfigHash.ToLowerInvariant()
     runtimeConfigSha256 = $currentRuntimeConfigHash.ToLowerInvariant()
     deployScriptSha256 = $currentDeployScriptHash.ToLowerInvariant()
@@ -251,22 +339,36 @@ $deploymentAttempt = [ordered]@{
     scriptContentSha256 = $stagedScriptContentHash
     expectedVMs = $expectedVmNames
 }
-Write-Utf8Text -Path $deploymentAttemptPath `
-    -Content (($deploymentAttempt | ConvertTo-Json -Depth 5) + [Environment]::NewLine)
-$deployLog = Join-Path $runDir 'Deploy.log'
-if (Test-Path -LiteralPath $deployLog -PathType Leaf) {
-    $archiveName = 'Deploy.{0}.log' -f [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ')
-    Move-Item -LiteralPath $deployLog -Destination (Join-Path $runDir $archiveName)
-}
-Invoke-WindowsPowerShellFile -Path $deployScript
 
-if (-not (Test-Path -LiteralPath $deployLog -PathType Leaf)) {
-    throw "MSLab did not create a fresh deployment transcript: $deployLog"
-}
-$deployTranscript = Read-Utf8Text -Path $deployLog
-if ($deployTranscript -notmatch 'Script finished at .+ and took .+ Minutes' -or
-    $deployTranscript -notmatch 'PowerShell transcript end') {
-    throw "MSLab deployment transcript does not contain a successful completion marker: $deployLog"
+if ($configureOnlyResume) {
+    Write-Host "Existing VM deployment verified; resuming configuration for '$Name'." -ForegroundColor Cyan
+    if ($deploymentAttemptInfrastructureReady) {
+        if (-not (Test-LabDeploymentTranscript -Path $deployLog `
+                -StartedAtUtc $recordedAttemptStartedAtUtc `
+                -ExpectedSha256 $recordedDeployLogSha256)) {
+            throw "The verified MSLab deployment transcript changed before configuration resumed: $deployLog"
+        }
+        $deploymentAttempt['infrastructureCompletedAtUtc'] =
+            (Get-Item -LiteralPath $deployLog).LastWriteTimeUtc.ToString('o')
+        $deploymentAttempt['deployLogSha256'] =
+            (Get-FileHash -LiteralPath $deployLog -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    Write-Utf8Text -Path $deploymentAttemptPath `
+        -Content (($deploymentAttempt | ConvertTo-Json -Depth 5) + [Environment]::NewLine)
+} else {
+    Write-Host "Deploying '$Name' from $runDir" -ForegroundColor Cyan
+    Write-Utf8Text -Path $deploymentAttemptPath `
+        -Content (($deploymentAttempt | ConvertTo-Json -Depth 5) + [Environment]::NewLine)
+    if (Test-Path -LiteralPath $deployLog -PathType Leaf) {
+        $archiveName = 'Deploy.{0}.log' -f [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ')
+        Move-Item -LiteralPath $deployLog -Destination (Join-Path $runDir $archiveName)
+    }
+    Invoke-WindowsPowerShellFile -Path $deployScript -EnvironmentVariables $credentialEnvironment
+
+    if (-not (Test-LabDeploymentTranscript -Path $deployLog `
+            -StartedAtUtc $attemptStartedAtUtc -ExpectedSha256 $null)) {
+        throw "MSLab did not create a fresh successful deployment transcript: $deployLog"
+    }
 }
 
 $missingVmFolders = @($expectedVmFolders | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Container) })
@@ -274,16 +376,26 @@ if ($missingVmFolders.Count) {
     throw "Deployment returned without creating expected VM artifacts: $($missingVmFolders -join ', ')"
 }
 
+$currentRegisteredVMNames = @(Get-VM -ErrorAction Stop | ForEach-Object { [string]$_.Name })
 $missingRegisteredVMs = @($expectedVmNames | Where-Object {
-    -not (Get-VM -Name $_ -ErrorAction SilentlyContinue)
+    $currentRegisteredVMNames -notcontains $_
 })
 if ($missingRegisteredVMs.Count) {
     throw "Deployment returned without registering expected Hyper-V VMs: $($missingRegisteredVMs -join ', ')"
 }
 
+if (-not $configureOnlyResume) {
+    $deploymentAttempt['infrastructureCompletedAtUtc'] = [DateTime]::UtcNow.ToString('o')
+    $deploymentAttempt['deployLogSha256'] =
+        (Get-FileHash -LiteralPath $deployLog -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Utf8Text -Path $deploymentAttemptPath `
+        -Content (($deploymentAttempt | ConvertTo-Json -Depth 5) + [Environment]::NewLine)
+}
+
 if (Test-Path -LiteralPath $configureScript -PathType Leaf) {
     Write-Host "Running lab-owned configuration hook..." -ForegroundColor Cyan
-    Invoke-WindowsPowerShellFile -Path $configureScript -ArgumentList @('-RunPath', $runDir)
+    Invoke-WindowsPowerShellFile -Path $configureScript -ArgumentList @('-RunPath', $runDir) `
+        -EnvironmentVariables $credentialEnvironment
 }
 
 $deploymentState = [ordered]@{

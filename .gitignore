@@ -3,6 +3,7 @@
 #  folders, parent disks, and deployed VMs all live here. Never commit.
 # ---------------------------------------------------------------------
 .run/
+ISOs/
 
 # ---------------------------------------------------------------------
 #  Large binary lab artifacts (defense in depth — these should only ever

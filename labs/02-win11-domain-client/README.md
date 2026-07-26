@@ -3,6 +3,21 @@
 The first full lab: a Windows 11 25H2 endpoint joined to a Windows Server 2025
 Active Directory domain and administered from a dedicated management VM.
 
+## Learning boundary
+
+Lab 02 proves the reusable prerequisite foundation. Automation creates the DC,
+basic DNS/DHCP, management VM, and domain-joined Windows 11 client because
+future lessons should not repeatedly spend the learner's time installing a
+forest or joining the same kind of client.
+
+It intentionally does not establish LAPS, custom security GPOs, administrative
+tiering, delegated support roles, Windows Event Forwarding, PKI, or other
+later lesson outcomes. Those controls must be created by the learner in the
+lab that teaches them.
+
+See the repository [learning model](../../docs/learning-model.md).
+Use [LEARN.md](LEARN.md) to inspect the reusable foundation.
+
 ## Topology
 
 | VM | OS | RAM | Role |

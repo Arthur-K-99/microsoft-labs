@@ -6,7 +6,10 @@
     Reads the lab's source configuration and media manifest, then inspects its
     disposable run folder without changing it. Hyper-V is queried only from an
     elevated process; unavailable or inaccessible Hyper-V state is reported in
-    the returned object instead of terminating the status check.
+    the returned object instead of terminating the status check. The report
+    distinguishes preparation, VM deployment, lab-owned configuration, and
+    runtime acceptance so a configuration-hook failure is not mistaken for a
+    reason to purge reusable state.
 
 .PARAMETER Name
     Lab folder name under labs\ (for example, 02-win11-domain-client).
@@ -71,6 +74,9 @@ $hydratedDCArchivePath = Join-Path $runDirectory 'LAB\DC\Virtual Machines.zip'
 $preparationStatePath = Join-Path $runDirectory '.lab-state.json'
 $deploymentStatePath = Join-Path $runDirectory '.lab-deployment.json'
 $deploymentAttemptPath = Join-Path $runDirectory '.lab-deployment-attempt.json'
+$deployLogPath = Join-Path $runDirectory 'Deploy.log'
+$credentialPath = Get-LabCredentialPath -RunDirectory $runDirectory
+$dcHydrationRecoveryPath = Join-Path $runDirectory '.lab-hydration-recovered.json'
 $dcArtifactDirectory = Join-Path $runDirectory 'LAB\DC'
 $vmArtifactRoot = Join-Path $runDirectory 'LAB\VMs'
 
@@ -97,6 +103,24 @@ foreach ($required in 'Prefix', 'VMs') {
     if (-not $config.Contains($required)) { throw "LabConfig for '$Name' is missing '$required'." }
 }
 if (-not $config.Prefix) { throw "LabConfig Prefix for '$Name' cannot be empty." }
+$credentialEnvironmentVariable = Get-LabCredentialEnvironmentVariable -LabConfig $config
+$credentialRequired = $null -ne $credentialEnvironmentVariable
+$credentialReady = -not $credentialRequired
+$credentialError = $null
+if ($credentialRequired) {
+    if (-not $config.Contains('DomainAdminName') -or
+        [string]::IsNullOrWhiteSpace([string]$config.DomainAdminName)) {
+        $credentialError = 'Credential-channel lab does not declare DomainAdminName.'
+    } else {
+        try {
+            Import-LabCredentialFile -Path $credentialPath `
+                -ExpectedUserName ([string]$config.DomainAdminName) | Out-Null
+            $credentialReady = $true
+        } catch {
+            $credentialError = $_.Exception.Message
+        }
+    }
+}
 
 try {
     $mediaManifest = Read-Utf8Text -Path $mediaManifestPath | ConvertFrom-Json
@@ -141,6 +165,33 @@ $runConfigExists = Test-Path -LiteralPath $runConfigPath -PathType Leaf
 $deployScriptExists = Test-Path -LiteralPath $deployScriptPath -PathType Leaf
 $hydratedDCArchiveExists = (Test-Path -LiteralPath $hydratedDCArchivePath -PathType Leaf) -and
     (Get-Item -LiteralPath $hydratedDCArchivePath).Length -gt 0
+$dcArtifactDirectoryHasContent = $false
+if (Test-Path -LiteralPath $dcArtifactDirectory -PathType Container) {
+    $dcArtifactDirectoryHasContent = @(
+        Get-ChildItem -LiteralPath $dcArtifactDirectory -Force -ErrorAction Stop |
+            Select-Object -First 1
+    ).Count -gt 0
+}
+$dcHydrationLogExists = @(
+    Get-ChildItem -LiteralPath $runDirectory -Filter 'CreateParentDisks*.log' -File `
+        -ErrorAction SilentlyContinue |
+        Where-Object { $_.Length -gt 0 }
+).Count -gt 0
+$dcHydrationTempExists =
+    (Test-Path -LiteralPath (Join-Path $runDirectory 'Temp\config\DC.mof') -PathType Leaf) -or
+    (Test-Path -LiteralPath (Join-Path $runDirectory 'Temp\Unattend.xml') -PathType Leaf)
+$dcHydrationStarted = $hydratedDCArchiveExists -or $dcArtifactDirectoryHasContent -or
+    $dcHydrationLogExists -or $dcHydrationTempExists
+$dcHydrationRecoveryComplete = $false
+if (Test-Path -LiteralPath $dcHydrationRecoveryPath -PathType Leaf) {
+    try {
+        $recoveryState = Read-Utf8Text -Path $dcHydrationRecoveryPath | ConvertFrom-Json
+        $dcHydrationRecoveryComplete =
+            $recoveryState.schemaVersion -eq 1 -and $recoveryState.lab -eq $Name
+    } catch {
+        $dcHydrationRecoveryComplete = $false
+    }
+}
 $parentDisksDirectoryExists = Test-Path -LiteralPath $parentDisksPath -PathType Container
 $parentDiskLookupPath = if ($parentDisksDirectoryExists) { $parentDisksPath } else { $sharedParentDisksPath }
 
@@ -331,6 +382,7 @@ if ($deploymentStateFileExists) {
 $deploymentStateCurrent = $false
 $deploymentStateStructurallyValid = $false
 $deploymentResumeTrusted = $false
+$stagedDeploymentAuthenticated = $false
 if ($deploymentState) {
     $deploymentProperties = @($deploymentState.PSObject.Properties.Name)
     $deploymentStateStructurallyValid =
@@ -352,6 +404,16 @@ if ($deploymentState) {
         $deploymentProperties -contains 'configureScriptSha256' -and $deploymentState.configureScriptSha256 -eq $currentConfigureScriptSha256 -and
         $deploymentProperties -contains 'scriptContentSha256' -and $deploymentState.scriptContentSha256 -eq $stagedScriptContentSha256 -and
         $scriptContentInSync
+    # Session and Reset execute the staged scripts that were recorded when the
+    # deployment completed. Keep those recovery paths available when only the
+    # checked-in source has changed, while still rejecting config drift,
+    # staged-script tampering, or a different expected VM set.
+    $stagedDeploymentAuthenticated =
+        $deploymentResumeTrusted -and
+        $deploymentProperties -contains 'configureScriptSha256' -and
+        $deploymentState.configureScriptSha256 -eq $currentConfigureScriptSha256 -and
+        $deploymentProperties -contains 'scriptContentSha256' -and
+        $deploymentState.scriptContentSha256 -eq $stagedScriptContentSha256
 }
 
 $deploymentAttempt = $null
@@ -363,18 +425,23 @@ if ($deploymentAttemptFileExists) {
     }
 }
 $deploymentAttemptCurrent = $false
+$deploymentAttemptBaseCurrent = $false
+$attemptProperties = @()
 if ($deploymentAttempt) {
     $attemptProperties = @($deploymentAttempt.PSObject.Properties.Name)
-    $deploymentAttemptCurrent =
+    $deploymentAttemptBaseCurrent =
         $attemptProperties -contains 'schemaVersion' -and $deploymentAttempt.schemaVersion -eq 1 -and
         $attemptProperties -contains 'lab' -and $deploymentAttempt.lab -eq $Name -and
         $attemptProperties -contains 'sourceConfigSha256' -and $deploymentAttempt.sourceConfigSha256 -eq $sourceConfigFileSha256 -and
         $attemptProperties -contains 'runtimeConfigSha256' -and $deploymentAttempt.runtimeConfigSha256 -eq $runConfigFileSha256 -and
         $attemptProperties -contains 'deployScriptSha256' -and $deploymentAttempt.deployScriptSha256 -eq $currentDeployScriptSha256 -and
-        $attemptProperties -contains 'configureScriptSha256' -and $deploymentAttempt.configureScriptSha256 -eq $currentConfigureScriptSha256 -and
-        $attemptProperties -contains 'scriptContentSha256' -and $deploymentAttempt.scriptContentSha256 -eq $stagedScriptContentSha256 -and
         $attemptProperties -contains 'expectedVMs' -and
         (@($deploymentAttempt.expectedVMs | Sort-Object) -join '|') -eq (@($expectedRegisteredVMNames | Sort-Object) -join '|')
+    $deploymentAttemptCurrent =
+        $deploymentAttemptBaseCurrent -and
+        $attemptProperties -contains 'configureScriptSha256' -and $deploymentAttempt.configureScriptSha256 -eq $currentConfigureScriptSha256 -and
+        $attemptProperties -contains 'scriptContentSha256' -and $deploymentAttempt.scriptContentSha256 -eq $stagedScriptContentSha256 -and
+        $scriptContentInSync
 }
 
 $isAdministrator = Test-CurrentProcessAdministrator
@@ -416,6 +483,19 @@ if ($hyperVQueryAttempted -and -not $hyperVQueryError) {
     $liveVMsComplete = @($expectedRegisteredVMNames | Where-Object { $matchingNames -notcontains $_ }).Count -eq 0
 }
 $liveVMQuerySuccessful = $hyperVQueryAttempted -and -not $hyperVQueryError
+$recordedDeployLogSha256 = if ($attemptProperties -contains 'deployLogSha256') {
+    [string]$deploymentAttempt.deployLogSha256
+} else { $null }
+$recordedAttemptStartedAtUtc = if ($attemptProperties -contains 'startedAtUtc') {
+    [string]$deploymentAttempt.startedAtUtc
+} else { $null }
+$deploymentAttemptInfrastructureReady =
+    $deploymentAttemptBaseCurrent -and
+    $deploymentArtifactsComplete -and
+    $liveVMsComplete -and
+    (Test-LabDeploymentTranscript -Path $deployLogPath `
+        -StartedAtUtc $recordedAttemptStartedAtUtc `
+        -ExpectedSha256 $recordedDeployLogSha256)
 $deploymentRecorded = $deploymentStateCurrent -and $deploymentArtifactsComplete
 $deploymentVerified = $deploymentRecorded -and $liveVMQuerySuccessful -and $liveVMsComplete
 $deploymentVerificationState = if ($deploymentVerified) {
@@ -430,6 +510,18 @@ $deploymentVerificationState = if ($deploymentVerified) {
 
 if (-not $runExists) {
     $nextAction = ".\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs"
+} elseif ($dcHydrationStarted -and -not $hydratedDCArchiveExists) {
+    $nextAction = if ($dcHydrationRecoveryComplete) {
+        ".\tools\Lab.ps1 Purge $Name"
+    } else {
+        ".\tools\Lab.ps1 Recover $Name; .\tools\Lab.ps1 Purge $Name"
+    }
+} elseif ($credentialRequired -and -not $credentialReady) {
+    if ($dcHydrationStarted) {
+        $nextAction = ".\tools\Lab.ps1 Cleanup $Name; .\tools\Lab.ps1 Purge $Name; .\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs"
+    } else {
+        $nextAction = ".\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs"
+    }
 } elseif ($preparationStateError -or ($preparationStateFileExists -and
         -not $preparationStateStructurallyValid)) {
     if ($configInSync -and $runtimeOverridesValid) {
@@ -440,13 +532,13 @@ if (-not $runExists) {
 } elseif ($deploymentStateError -or ($deploymentStateFileExists -and
         -not $deploymentStateStructurallyValid)) {
     if (-not $scriptContentInSync) {
-        $nextAction = if ($deploymentAttemptCurrent) {
-            ".\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs -Refresh; .\tools\Lab.ps1 Deploy $Name -Incremental"
+        $nextAction = if ($deploymentAttemptCurrent -or $deploymentAttemptInfrastructureReady) {
+            ".\tools\Lab.ps1 Up $Name -MediaRoot .\ISOs -Incremental"
         } else {
             ".\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs -Refresh; .\tools\Lab.ps1 Cleanup $Name; .\tools\Lab.ps1 Deploy $Name"
         }
     } else {
-        $nextAction = if ($deploymentAttemptCurrent) {
+        $nextAction = if ($deploymentAttemptCurrent -or $deploymentAttemptInfrastructureReady) {
             ".\tools\Lab.ps1 Deploy $Name -Incremental (or Cleanup for a clean redeployment)"
         } else {
             ".\tools\Lab.ps1 Cleanup $Name; .\tools\Lab.ps1 Deploy $Name"
@@ -459,9 +551,12 @@ if (-not $runExists) {
         $nextAction = ".\tools\Lab.ps1 Cleanup $Name; .\tools\Lab.ps1 Purge $Name; .\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs"
     }
 } elseif (-not $scriptContentInSync) {
-    if ($deploymentState -or $deploymentArtifactFolders.Count -or $matchingVMs.Count) {
-        $nextAction = if ($deploymentResumeTrusted -or $deploymentAttemptCurrent) {
-            ".\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs -Refresh; .\tools\Lab.ps1 Deploy $Name -Incremental"
+    if ($stagedDeploymentAuthenticated -and $liveVMQuerySuccessful -and $liveVMsComplete) {
+        $nextAction = "Source changed after deployment; Session and Reset remain available. Use .\tools\Lab.ps1 Up $Name -MediaRoot .\ISOs -Incremental only when you intend to adopt the source changes."
+    } elseif ($deploymentState -or $deploymentArtifactFolders.Count -or $matchingVMs.Count) {
+        $nextAction = if ($deploymentResumeTrusted -or $deploymentAttemptCurrent -or
+            $deploymentAttemptInfrastructureReady) {
+            ".\tools\Lab.ps1 Up $Name -MediaRoot .\ISOs -Incremental"
         } else {
             ".\tools\Lab.ps1 Prepare $Name -MediaRoot .\ISOs -Refresh; .\tools\Lab.ps1 Cleanup $Name; .\tools\Lab.ps1 Deploy $Name"
         }
@@ -481,7 +576,8 @@ if (-not $runExists) {
 } elseif ($deploymentRecorded -and -not $liveVMQuerySuccessful) {
     $nextAction = ".\tools\Lab.ps1 Status $Name from an elevated PowerShell with Hyper-V available to verify live VMs"
 } elseif ($matchingVMs.Count -or $deploymentArtifactFolders.Count -or $deploymentState -or $deploymentAttemptFileExists) {
-    if ($deploymentResumeTrusted -or $deploymentAttemptCurrent) {
+    if ($deploymentResumeTrusted -or $deploymentAttemptCurrent -or
+        $deploymentAttemptInfrastructureReady) {
         $nextAction = ".\tools\Lab.ps1 Deploy $Name -Incremental (or Cleanup for a clean redeployment)"
     } else {
         $nextAction = ".\tools\Lab.ps1 Cleanup $Name; .\tools\Lab.ps1 Deploy $Name"
@@ -517,8 +613,15 @@ if (-not $runExists) {
     Media                            = $mediaEntries
     RunExists                        = $runExists
     RunConfigExists                  = $runConfigExists
+    CredentialRequired              = $credentialRequired
+    CredentialEnvironmentVariable   = $credentialEnvironmentVariable
+    CredentialPath                  = $credentialPath
+    CredentialReady                 = $credentialReady
+    CredentialError                 = $credentialError
     DeployScriptExists               = $deployScriptExists
     HydratedDCArchiveExists          = $hydratedDCArchiveExists
+    DCHydrationStarted               = $dcHydrationStarted
+    DCHydrationRecoveryComplete      = $dcHydrationRecoveryComplete
     ParentDisksDirectoryExists       = $parentDisksDirectoryExists
     MissingParentVHDs                = $missingParentVHDs
     ParentDisksReady                 = $missingParentVHDs.Count -eq 0
@@ -551,7 +654,7 @@ if (-not $runExists) {
         $configInSync -and $scriptContentInSync
     LifecycleReady                    = $deployScriptExists -and $hydratedDCArchiveExists -and
         $missingParentVHDs.Count -eq 0 -and $configInSync -and $runtimeOverridesValid -and
-        $scriptContentInSync -and $preparationStateCurrent
+        $scriptContentInSync -and $preparationStateCurrent -and $credentialReady
     DCArtifactDirectoryExists        = Test-Path -LiteralPath $dcArtifactDirectory -PathType Container
     VMArtifactRootExists             = Test-Path -LiteralPath $vmArtifactRoot -PathType Container
     ExpectedDeploymentArtifactFolders = $expectedDeploymentArtifactFolders
@@ -566,10 +669,13 @@ if (-not $runExists) {
     DeploymentStateExists            = $null -ne $deploymentState
     DeploymentStateStructurallyValid = $deploymentStateStructurallyValid
     DeploymentStateCurrent           = $deploymentStateCurrent
+    StagedDeploymentAuthenticated    = $stagedDeploymentAuthenticated
     DeploymentResumeTrusted          = $deploymentResumeTrusted
     DeploymentStateError             = $deploymentStateError
     DeploymentAttemptFileExists      = $deploymentAttemptFileExists
+    DeploymentAttemptBaseCurrent     = $deploymentAttemptBaseCurrent
     DeploymentAttemptCurrent         = $deploymentAttemptCurrent
+    DeploymentAttemptInfrastructureReady = $deploymentAttemptInfrastructureReady
     DeploymentAttemptError           = $deploymentAttemptError
     DeploymentRecorded               = $deploymentRecorded
     DeploymentVerificationState      = $deploymentVerificationState

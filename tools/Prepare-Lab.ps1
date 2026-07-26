@@ -6,12 +6,22 @@
     Validates the lab and its media, assembles the run folder, downloads MSLab
     prerequisites, creates manifest-declared client parent disks, and hydrates
     the reusable domain controller. Existing completed artifacts are reused.
+    Every preparation restages current lab-owned content under LabContent
+    without replacing completed parent-disk or domain-controller checkpoints.
+    This makes Up -Incremental the safe path after correcting a configuration
+    hook in source.
 
 .PARAMETER Name
     Lab folder name under labs\.
 
 .PARAMETER MediaRoot
     Directory containing the exact files declared by the lab's media.json.
+
+.PARAMETER Credential
+    Optional advanced override for a credential-channel lab. When omitted, the
+    first preparation generates a strong random credential automatically. The
+    credential is protected for the current Windows user inside the disposable
+    run directory, reused on later runs, and never displayed.
 
 .PARAMETER Refresh
     Refresh pinned MSLab scripts and LabContent before preparation. A prepared
@@ -24,6 +34,7 @@ param(
     [ValidateScript({ $_ -cmatch '^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$' })]
     [string]$Name,
     [Parameter(Mandatory)][string]$MediaRoot,
+    [Management.Automation.PSCredential]$Credential,
     [switch]$Refresh
 )
 
@@ -41,6 +52,10 @@ $sourceConfig = Join-Path $labSource 'LabConfig.ps1'
 $manifestPath = Join-Path $labSource 'media.json'
 $runtimeConfig = Join-Path $runDir 'LabConfig.ps1'
 $statePath = Join-Path $runDir '.lab-state.json'
+$credentialPath = Get-LabCredentialPath -RunDirectory $runDir
+$dcArchive = Join-Path $runDir 'LAB\DC\Virtual Machines.zip'
+$dcArtifactDirectory = Join-Path $runDir 'LAB\DC'
+$dcHydrationRecoveryPath = Join-Path $runDir '.lab-hydration-recovered.json'
 $overrideMarker = '# BEGIN microsoft-labs runtime overrides'
 
 if (-not (Test-Path -LiteralPath $labSource -PathType Container)) { throw "Lab not found: $Name" }
@@ -50,6 +65,87 @@ if (-not $WhatIfPreference) { Assert-Administrator -Operation 'Lab preparation' 
 
 Write-Host "Validating '$Name' and its media..." -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'Test-Lab.ps1') -Name $Name -MediaRoot $MediaRoot -Strict
+
+$sourceDefinition = & { param($Path) . $Path; $LabConfig } $sourceConfig
+$credentialEnvironmentVariable = Get-LabCredentialEnvironmentVariable -LabConfig $sourceDefinition
+$credentialEnvironment = @{}
+$credentialToStore = $null
+$generateCredential = $false
+$storedCredential = $null
+$dcHydrated = (Test-Path -LiteralPath $dcArchive -PathType Leaf) -and
+    (Get-Item -LiteralPath $dcArchive).Length -gt 0
+$dcArtifactDirectoryHasContent = $false
+if (Test-Path -LiteralPath $dcArtifactDirectory -PathType Container) {
+    $dcArtifactDirectoryHasContent = @(
+        Get-ChildItem -LiteralPath $dcArtifactDirectory -Force -ErrorAction Stop |
+            Select-Object -First 1
+    ).Count -gt 0
+}
+$dcHydrationLogExists = @(
+    Get-ChildItem -LiteralPath $runDir -Filter 'CreateParentDisks*.log' -File `
+        -ErrorAction SilentlyContinue |
+        Where-Object { $_.Length -gt 0 }
+).Count -gt 0
+$dcHydrationTempExists = (Test-Path -LiteralPath (Join-Path $runDir 'Temp\config\DC.mof') -PathType Leaf) -or
+    (Test-Path -LiteralPath (Join-Path $runDir 'Temp\Unattend.xml') -PathType Leaf)
+$dcHydrationStarted = $dcHydrated -or $dcArtifactDirectoryHasContent -or
+    $dcHydrationLogExists -or $dcHydrationTempExists
+
+if ($dcHydrationStarted -and -not $dcHydrated) {
+    if (Test-Path -LiteralPath $dcHydrationRecoveryPath -PathType Leaf) {
+        throw "Interrupted DC hydration recovery is complete. Run .\tools\Lab.ps1 Purge $Name before preparing again."
+    }
+    throw ("An interrupted DC hydration was detected. Do not retry preparation against " +
+        "the partial DC. Run .\tools\Lab.ps1 Recover $Name, then " +
+        ".\tools\Lab.ps1 Purge $Name before preparing again.")
+}
+
+if ($credentialEnvironmentVariable) {
+    if (-not $sourceDefinition.Contains('DomainAdminName') -or
+        [string]::IsNullOrWhiteSpace([string]$sourceDefinition.DomainAdminName)) {
+        throw "Credential-channel lab '$Name' must declare DomainAdminName."
+    }
+    $expectedCredentialUserName = [string]$sourceDefinition.DomainAdminName
+    if ($Credential) {
+        Assert-LabRuntimeCredential -Credential $Credential `
+            -ExpectedUserName $expectedCredentialUserName
+        # Keep the stored identity canonical even when an explicitly supplied
+        # user name differs only by case.
+        $Credential = New-Object Management.Automation.PSCredential(
+            $expectedCredentialUserName,
+            $Credential.Password
+        )
+    }
+
+    if (Test-Path -LiteralPath $credentialPath -PathType Leaf) {
+        try {
+            $storedCredential = Import-LabCredentialFile -Path $credentialPath `
+                -ExpectedUserName $expectedCredentialUserName
+        } catch {
+            if ($dcHydrationStarted) {
+                throw "The protected lab credential is missing, unreadable, or invalid after DC hydration started. Cleanup the deployed lab, then run .\tools\Lab.ps1 Purge $Name before preparing again. $($_.Exception.Message)"
+            }
+        }
+    } elseif ($dcHydrationStarted) {
+        throw "The protected lab credential is missing after DC hydration started. Cleanup the deployed lab, then run .\tools\Lab.ps1 Purge $Name before preparing again."
+    }
+
+    if ($storedCredential -and $Credential -and
+        -not (Test-LabCredentialEqual -Left $storedCredential -Right $Credential)) {
+        if ($dcHydrationStarted) {
+            throw "-Credential differs from the credential in use after DC hydration started. Cleanup the deployed lab, then run .\tools\Lab.ps1 Purge $Name before preparing with a different credential."
+        }
+        $credentialToStore = $Credential
+    } elseif (-not $storedCredential) {
+        if ($Credential) {
+            $credentialToStore = $Credential
+        } else {
+            $generateCredential = $true
+        }
+    }
+} elseif ($Credential) {
+    throw "Lab '$Name' does not declare CredentialEnvironmentVariable; -Credential would not be used."
+}
 
 if (-not $PSCmdlet.ShouldProcess($Name, 'Prepare lab run, parent disks, and hydrated domain controller')) {
     return
@@ -100,7 +196,7 @@ function Invoke-MSLabCheckpoint {
             [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'), [IO.Path]::GetExtension($LogPath)
         Move-Item -LiteralPath $LogPath -Destination (Join-Path (Split-Path -Parent $LogPath) $archiveName)
     }
-    Invoke-WindowsPowerShellFile -Path $ScriptPath
+    Invoke-WindowsPowerShellFile -Path $ScriptPath -EnvironmentVariables $credentialEnvironment
     if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
         throw "$Label did not create a fresh transcript: $LogPath"
     }
@@ -125,9 +221,9 @@ if ($runExists -and (Test-Path -LiteralPath $runtimeConfig -PathType Leaf)) {
                 -SourceConfigPath $sourceConfig -StatePath $statePath)) {
             throw "The stale runtime LabConfig.ps1 is not authenticated by lifecycle state and will not be executed. Review/restore $statePath, or cleanup the known run before purging and preparing again."
         }
-        $sourceDefinition = & { param($Path) . $Path; $LabConfig } $sourceConfig
+        $sourceHydrationDefinition = & { param($Path) . $Path; $LabConfig } $sourceConfig
         $runtimeDefinition = & { param($Path) . $Path; $LabConfig } $runtimeConfig
-        $hydrationChanged = (Get-LabHydrationFingerprint -LabConfig $sourceDefinition) -cne
+        $hydrationChanged = (Get-LabHydrationFingerprint -LabConfig $sourceHydrationDefinition) -cne
             (Get-LabHydrationFingerprint -LabConfig $runtimeDefinition)
         if ($hydrationChanged) {
             throw "DC-hydration settings changed. Cleanup the deployed lab, then run .\tools\Lab.ps1 Purge $Name before preparing again. Shared parent disks will be preserved."
@@ -195,6 +291,22 @@ if (-not $runExists) {
     & (Join-Path $PSScriptRoot 'Build-Lab.ps1') -Name $Name -Refresh
 }
 
+if ($credentialEnvironmentVariable) {
+    if ($generateCredential) {
+        $credentialToStore = New-LabRuntimeCredential -UserName $expectedCredentialUserName
+    }
+    if ($credentialToStore) {
+        Export-LabCredentialFile -Credential $credentialToStore -Path $credentialPath `
+            -ExpectedUserName $expectedCredentialUserName | Out-Null
+        if ($generateCredential) {
+            Write-Host "Generated and protected a lab-only credential for '$expectedCredentialUserName'." `
+                -ForegroundColor Cyan
+        }
+    }
+    $credentialEnvironment = Get-LabCredentialEnvironment -LabConfig $sourceDefinition `
+        -RunDirectory $runDir -RequireCredential
+}
+
 if (-not (Test-Path -LiteralPath $runtimeConfig -PathType Leaf)) {
     throw "Build did not create the expected runtime config: $runtimeConfig"
 }
@@ -209,6 +321,8 @@ Get-ChildItem -LiteralPath $labSource -Force | ForEach-Object {
 }
 
 $manifest = Read-Utf8Text -Path $manifestPath | ConvertFrom-Json
+$supportMediaRecords = @(Sync-LabSupportMedia -Manifest $manifest -MediaRoot $MediaRoot `
+    -RunDirectory $runDir)
 $serverMedia = @($manifest.media | Where-Object {
     $_.PSObject.Properties.Name -contains 'role' -and $_.role -eq 'server'
 })
@@ -219,7 +333,6 @@ $serverIso = (Resolve-Path -LiteralPath $serverIso).Path
 Set-RuntimeOverrides -ConfigPath $runtimeConfig -ServerIsoPath $serverIso
 
 $deployScript = Join-Path $runDir 'Deploy.ps1'
-$dcArchive = Join-Path $runDir 'LAB\DC\Virtual Machines.zip'
 $dcArchiveReady = (Test-Path -LiteralPath $dcArchive -PathType Leaf) -and
     (Get-Item -LiteralPath $dcArchive).Length -gt 0
 $needsServerPreparation = -not ((Test-Path -LiteralPath $deployScript -PathType Leaf) -and
@@ -443,8 +556,11 @@ if (-not (Test-Path -LiteralPath $dcArchive -PathType Leaf)) {
     throw "Preparation did not produce the hydrated domain-controller archive: $dcArchive"
 }
 
-$LabConfig = $null
-. $runtimeConfig
+$LabConfig = Invoke-WithEnvironmentVariables -EnvironmentVariables $credentialEnvironment -ScriptBlock {
+    param($Path)
+    . $Path
+    $LabConfig
+} -ArgumentList @($runtimeConfig)
 $expectedParents = @($LabConfig.VMs | ForEach-Object { $_.ParentVHD } | Where-Object { $_ } | Select-Object -Unique)
 $missingParents = @($expectedParents | Where-Object {
     $path = Join-Path $parentDiskDir $_
@@ -498,6 +614,7 @@ $state = [ordered]@{
     deployScriptSha256 = (Get-FileHash -LiteralPath $deployScript -Algorithm SHA256).Hash.ToLowerInvariant()
     parentDisks = $expectedParents
     parentRecipeMetadata = $parentRecipeMetadata
+    supportMedia = $supportMediaRecords
 }
 Write-Utf8Text -Path $statePath -Content (($state | ConvertTo-Json -Depth 5) + [Environment]::NewLine)
 

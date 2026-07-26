@@ -3,8 +3,9 @@
     Friendly front door for the Microsoft Labs lifecycle.
 
 .DESCRIPTION
-    Inspects, prepares, deploys, tests, tears down, and purges one lab while
-    keeping all everyday commands at the repository root. Cleanup removes
+    Inspects, prepares, deploys, tests, opens learner sessions, resets,
+    tears down, and purges one lab while keeping all everyday commands at the
+    repository root. Cleanup removes
     Hyper-V resources but retains the prepared run for quick redeployment.
     Purge is the explicit from-scratch reset: deployed labs require Cleanup
     first, and Purge then deletes the disposable run folder without rebuilding
@@ -12,12 +13,33 @@
     -WhatIf safety preview, requires elevated PowerShell so Hyper-V can be
     checked before any deletion is offered.
 
+    Up runs preparation first, so current lab-owned scripts and tests are
+    restaged before deployment or a trusted incremental configuration resume.
+    A failed configuration hook should normally be corrected in source and
+    resumed with Up -Incremental, not repaired manually inside a guest.
+    Test performs source/media validation and then runs the lab-owned runtime
+    acceptance hook when one exists.
+
 .PARAMETER Action
-    Lifecycle operation to perform. Use Cleanup before Purge whenever
-    deployment records, VM artifacts, or matching Hyper-V resources exist.
+    Lifecycle operation to perform. Recover safely removes temporary Hyper-V
+    resources from an interrupted DC hydration. Use Cleanup before Purge
+    whenever deployment records, VM artifacts, or matching Hyper-V resources
+    exist.
 
 .PARAMETER Name
     Lab folder name under labs\ (for example, 02-win11-domain-client).
+
+.PARAMETER Credential
+    Optional advanced override for Prepare or Up when a lab declares
+    CredentialEnvironmentVariable. By default, the runner generates a strong
+    random credential, stores it as current-user DPAPI CLIXML in the disposable
+    run directory, and silently reuses it.
+
+.PARAMETER Incremental
+    Resume only a lifecycle-verified existing deployment. With Up, preparation
+    first restages current LabContent. This is the normal recovery for a
+    configuration-hook failure after VM deployment; it is not permission to
+    adopt manually changed or unverified VMs.
 
 .PARAMETER DeleteIsolatedParentDisks
     Permit Purge to delete ParentDisks when it is a normal run-local directory
@@ -30,7 +52,15 @@
 .EXAMPLE
     .\tools\Lab.ps1 Up 02-win11-domain-client -MediaRoot .\ISOs
 .EXAMPLE
+    .\tools\Lab.ps1 Up 03-ad-security-baseline -MediaRoot .\ISOs -Incremental
+.EXAMPLE
+    .\tools\Lab.ps1 Session 03-ad-security-baseline
+.EXAMPLE
+    .\tools\Lab.ps1 Reset 03-ad-security-baseline
+.EXAMPLE
     .\tools\Lab.ps1 Cleanup 02-win11-domain-client
+.EXAMPLE
+    .\tools\Lab.ps1 Recover 03-ad-security-baseline
 .EXAMPLE
     .\tools\Lab.ps1 Purge 02-win11-domain-client
 .EXAMPLE
@@ -40,12 +70,13 @@
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('Status', 'Prepare', 'Deploy', 'Up', 'Test', 'Cleanup', 'Purge')]
+    [ValidateSet('Status', 'Prepare', 'Deploy', 'Up', 'Test', 'Session', 'Reset', 'Cleanup', 'Recover', 'Purge')]
     [string]$Action,
     [Parameter(Mandatory, Position = 1)]
     [ValidateScript({ $_ -cmatch '^\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$' })]
     [string]$Name,
     [string]$MediaRoot,
+    [Management.Automation.PSCredential]$Credential,
     [switch]$Refresh,
     [switch]$Incremental,
     [switch]$DeleteIsolatedParentDisks,
@@ -66,6 +97,9 @@ if ($DeleteIsolatedParentDisks -and $Action -ne 'Purge') {
     throw '-DeleteIsolatedParentDisks is valid only with Purge.'
 }
 if ($PassThru -and $Action -ne 'Status') { throw '-PassThru is valid only with Status.' }
+if ($PSBoundParameters.ContainsKey('Credential') -and $Action -notin @('Prepare', 'Up')) {
+    throw '-Credential is valid only with Prepare or Up.'
+}
 if ($mediaRootWasSpecified -and $Action -notin @('Prepare', 'Up', 'Test')) {
     throw '-MediaRoot is valid only with Prepare, Up, or Test.'
 }
@@ -77,7 +111,14 @@ function Show-LabStatus {
     $deployedText = switch ($Status.DeploymentVerificationState) {
         'LiveVerified'      { 'yes (live verified)' }
         'RecordedUnverified' { 'recorded (live unverified)' }
-        'PartialOrStale'    { 'partial or stale' }
+        'PartialOrStale'    {
+            if ($Status.StagedDeploymentAuthenticated -and
+                $Status.LiveVMQuerySuccessful -and $Status.LiveVMsComplete) {
+                'yes (live; authenticated staged scripts, source changed)'
+            } else {
+                'partial or stale'
+            }
+        }
         default             { 'no' }
     }
     Write-Host "Lab:       $($Status.Name)" -ForegroundColor Cyan
@@ -85,6 +126,22 @@ function Show-LabStatus {
     Write-Host "Prepared:  $readyText"
     Write-Host "Deployed:  $deployedText"
     Write-Host "Config:    $(if ($Status.ConfigInSync) { 'in sync' } else { 'changed or unavailable' })"
+    if ($Status.CredentialRequired) {
+        $credentialText = if ($Status.CredentialReady) {
+            'protected and readable'
+        } elseif ($Status.DCHydrationStarted -and -not $Status.HydratedDCArchiveExists) {
+            if ($Status.DCHydrationRecoveryComplete) {
+                'partial hydration recovered; Purge required'
+            } else {
+                'invalid in interrupted hydration; Recover and Purge required'
+            }
+        } elseif ($Status.DCHydrationStarted) {
+            'missing or invalid after hydration started; Cleanup and Purge required'
+        } else {
+            'will be generated on Prepare'
+        }
+        Write-Host "Credential: $credentialText"
+    }
     if ($Status.MissingParentDisks.Count) {
         Write-Host "Missing:   $($Status.MissingParentDisks -join ', ')" -ForegroundColor Yellow
     }
@@ -303,6 +360,12 @@ function Assert-LabPurgePreflight {
     if ($existingRecords.Count -or $artifactItems.Count) {
         throw "Purge requires a cleanly torn-down lab. Run .\tools\Lab.ps1 Cleanup $($Status.Name), verify Status shows Deployed: no, then retry Purge."
     }
+    $recoveryJournal = Join-Path $runDirectory '.lab-hydration-recovery.dpapi'
+    $recoveryComplete = Join-Path $runDirectory '.lab-hydration-recovered.json'
+    if ((Test-Path -LiteralPath $recoveryJournal -PathType Leaf) -and
+        -not (Test-Path -LiteralPath $recoveryComplete -PathType Leaf)) {
+        throw "DC hydration recovery is incomplete. Re-run .\tools\Lab.ps1 Recover $($Status.Name) before Purge."
+    }
 
     Assert-Administrator -Operation 'Lab purge'
     foreach ($commandName in 'Get-VM', 'Get-VMSwitch', 'Get-VMHardDiskDrive', 'Get-VHD') {
@@ -311,6 +374,7 @@ function Assert-LabPurgePreflight {
         }
     }
 
+    $hydrationSwitchNames = @(Get-LabHydrationSwitchNames -RunDirectory $runDirectory)
     try {
         $allVMs = @(Get-VM -ErrorAction Stop)
         $matchingVMs = @($allVMs | Where-Object {
@@ -322,7 +386,8 @@ function Assert-LabPurgePreflight {
         $pathBackedVMs = [Collections.Generic.List[object]]::new()
         foreach ($vm in $allVMs) {
             $usesRunPath = $false
-            foreach ($propertyName in 'Path', 'ConfigurationLocation', 'SnapshotFileLocation', 'SmartPagingFilePath') {
+            foreach ($propertyName in 'Path', 'ConfigurationLocation',
+                'SnapshotFileLocation', 'SmartPagingFilePath', 'GuestStatePath') {
                 $property = $vm.PSObject.Properties[$propertyName]
                 if ($property -and (Test-PathInsideDirectory -Path ([string]$property.Value) -Directory $runDirectory)) {
                     $usesRunPath = $true
@@ -347,6 +412,7 @@ function Assert-LabPurgePreflight {
         }
         $matchingSwitches = @(Get-VMSwitch -ErrorAction Stop | Where-Object {
             $virtualSwitch = $_
+            $hydrationSwitchNames -contains $virtualSwitch.Name -or
             @($Prefixes | Where-Object {
                 $virtualSwitch.Name.StartsWith($_, [StringComparison]::OrdinalIgnoreCase)
             }).Count -gt 0
@@ -373,13 +439,15 @@ switch ($Action) {
         if ($PassThru) { $status }
     }
     'Prepare' {
-        & (Join-Path $PSScriptRoot 'Prepare-Lab.ps1') -Name $Name -MediaRoot $MediaRoot -Refresh:$Refresh -WhatIf:$WhatIfPreference
+        & (Join-Path $PSScriptRoot 'Prepare-Lab.ps1') -Name $Name -MediaRoot $MediaRoot `
+            -Credential $Credential -Refresh:$Refresh -WhatIf:$WhatIfPreference
     }
     'Deploy' {
         & (Join-Path $PSScriptRoot 'Deploy-Lab.ps1') -Name $Name -Incremental:$Incremental -WhatIf:$WhatIfPreference
     }
     'Up' {
-        & (Join-Path $PSScriptRoot 'Prepare-Lab.ps1') -Name $Name -MediaRoot $MediaRoot -Refresh:$Refresh -WhatIf:$WhatIfPreference
+        & (Join-Path $PSScriptRoot 'Prepare-Lab.ps1') -Name $Name -MediaRoot $MediaRoot `
+            -Credential $Credential -Refresh:$Refresh -WhatIf:$WhatIfPreference
         if ($WhatIfPreference) {
             Write-Host "What if: deployment would follow successful preparation for '$Name'."
             return
@@ -395,26 +463,108 @@ switch ($Action) {
             & (Join-Path $PSScriptRoot 'Test-Lab.ps1') -Name $Name
         }
 
+        $testSourceConfig = Join-Path $repoRoot "labs\$Name\LabConfig.ps1"
+        $testDefinition = & { param($Path) . $Path; $LabConfig } $testSourceConfig
+        $testRunDirectory = Join-Path $repoRoot ".run\labs\$Name"
+        $testCredentialEnvironment = Get-LabCredentialEnvironment -LabConfig $testDefinition `
+            -RunDirectory $testRunDirectory -RequireCredential
+
         $acceptanceTest = Join-Path $repoRoot "labs\$Name\tests\Test-Lab.ps1"
         if (Test-Path -LiteralPath $acceptanceTest -PathType Leaf) {
             Assert-Administrator -Operation 'Lab acceptance testing'
             Invoke-WindowsPowerShellFile -Path $acceptanceTest -ArgumentList @(
                 '-RunPath', (Join-Path $repoRoot ".run\labs\$Name")
-            )
+            ) -EnvironmentVariables $testCredentialEnvironment
         }
+    }
+    'Session' {
+        $sessionStatus = & (Join-Path $PSScriptRoot 'Get-LabStatus.ps1') -Name $Name
+        if (-not $sessionStatus.StagedDeploymentAuthenticated -or
+            -not $sessionStatus.LiveVMQuerySuccessful -or
+            -not $sessionStatus.LiveVMsComplete) {
+            throw "Lab '$Name' does not have an authenticated staged deployment and matching live VMs. Run Status and follow its next action."
+        }
+        $sessionRunDirectory = Join-Path $repoRoot ".run\labs\$Name"
+        $sessionDefinition = & {
+            param($Path)
+            . $Path
+            $LabConfig
+        } (Join-Path $repoRoot "labs\$Name\LabConfig.ps1")
+        $sessionEnvironment = Get-LabCredentialEnvironment -LabConfig $sessionDefinition `
+            -RunDirectory $sessionRunDirectory -RequireCredential
+        $sessionScript = Join-Path $sessionRunDirectory 'LabContent\scripts\Enter-LearnerSession.ps1'
+        if (-not (Test-Path -LiteralPath $sessionScript -PathType Leaf)) {
+            throw "Lab '$Name' does not provide a staged learner-session workflow."
+        }
+        Assert-Administrator -Operation 'Lab learner session'
+        # Enter-PSSession must run in this console. Starting it through
+        # powershell.exe -File gives the child no interactive host to hand back
+        # to the learner, so it immediately returns to the parent prompt.
+        $invokeSession = {
+            & $sessionScript -RunPath $sessionRunDirectory
+        }.GetNewClosure()
+        Invoke-WithEnvironmentVariables -EnvironmentVariables $sessionEnvironment `
+            -ScriptBlock $invokeSession
+    }
+    'Reset' {
+        $resetStatus = & (Join-Path $PSScriptRoot 'Get-LabStatus.ps1') -Name $Name
+        if (-not $resetStatus.StagedDeploymentAuthenticated -or
+            -not $resetStatus.LiveVMQuerySuccessful -or
+            -not $resetStatus.LiveVMsComplete) {
+            throw "Lab '$Name' does not have an authenticated staged deployment and matching live VMs. Run Status and follow its next action."
+        }
+        $resetRunDirectory = Join-Path $repoRoot ".run\labs\$Name"
+        $resetDefinition = & {
+            param($Path)
+            . $Path
+            $LabConfig
+        } (Join-Path $repoRoot "labs\$Name\LabConfig.ps1")
+        $resetEnvironment = Get-LabCredentialEnvironment -LabConfig $resetDefinition `
+            -RunDirectory $resetRunDirectory -RequireCredential
+        $resetScript = Join-Path $resetRunDirectory 'LabContent\scripts\Reset-Foundation.ps1'
+        if (-not (Test-Path -LiteralPath $resetScript -PathType Leaf)) {
+            throw "Lab '$Name' does not provide a staged Foundation reset."
+        }
+        if (-not $PSCmdlet.ShouldProcess(
+                $Name,
+                'Discard learner changes and restore the Foundation checkpoints'
+            )) {
+            return
+        }
+        Assert-Administrator -Operation 'Lab Foundation reset'
+        $invokeReset = {
+            & $resetScript -RunPath $resetRunDirectory -Confirm:$false
+        }.GetNewClosure()
+        Invoke-WithEnvironmentVariables -EnvironmentVariables $resetEnvironment `
+            -ScriptBlock $invokeReset
     }
     'Cleanup' {
         & (Join-Path $PSScriptRoot 'Test-Lab.ps1') -Name $Name
         $runDir = Join-Path $repoRoot ".run\labs\$Name"
         Assert-CleanupRuntimeSafe -LabName $Name -RunDirectory $runDir
         $cleanupScript = Join-Path $runDir 'Cleanup.ps1'
+        $cleanupRuntimeConfig = Join-Path $runDir 'LabConfig.ps1'
+        $cleanupDefinition = & { param($Path) . $Path; $LabConfig } $cleanupRuntimeConfig
+        $cleanupCredentialEnvironment = @{}
+        try {
+            $cleanupCredentialEnvironment = Get-LabCredentialEnvironment -LabConfig $cleanupDefinition `
+                -RunDirectory $runDir -RequireCredential
+        } catch {
+            # Cleanup only needs the authenticated runtime prefix. Keep the
+            # recovery path available when a DPAPI file is lost or belongs to
+            # a different Windows account, so the run can still be purged.
+            Write-Warning "The protected credential is unavailable; cleanup will continue without exposing a credential path. $($_.Exception.Message)"
+        }
         if (-not $PSCmdlet.ShouldProcess($Name, 'Run interactive MSLab cleanup for VMs and switches')) { return }
         Assert-Administrator -Operation 'Lab cleanup'
         Write-Host "MSLab will list the matching VMs and ask for confirmation." -ForegroundColor Yellow
-        Invoke-WindowsPowerShellFile -Path $cleanupScript
+        Invoke-WindowsPowerShellFile -Path $cleanupScript -EnvironmentVariables $cleanupCredentialEnvironment
         $vmArtifacts = Join-Path $runDir 'LAB\VMs'
-        $LabConfig = $null
-        . (Join-Path $runDir 'LabConfig.ps1')
+        $LabConfig = Invoke-WithEnvironmentVariables -EnvironmentVariables $cleanupCredentialEnvironment -ScriptBlock {
+            param($Path)
+            . $Path
+            $LabConfig
+        } -ArgumentList @($cleanupRuntimeConfig)
         $remainingVMs = @(Get-VM -ErrorAction Stop | Where-Object { $_.Name -like ($LabConfig.Prefix + '*') })
         $remainingSwitches = @(Get-VMSwitch -ErrorAction Stop | Where-Object { $_.Name -like ($LabConfig.Prefix + '*') })
         $remainingArtifacts = @(if (Test-Path -LiteralPath $vmArtifacts -PathType Container) {
@@ -426,6 +576,25 @@ switch ($Action) {
         Remove-Item -LiteralPath (Join-Path $runDir '.lab-deployment.json') -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath (Join-Path $runDir '.lab-deployment-attempt.json') -Force -ErrorAction SilentlyContinue
         Write-Host "Lab '$Name' cleanup verified." -ForegroundColor Green
+    }
+    'Recover' {
+        $recoveryArguments = @{
+            Name = $Name
+            WhatIf = $WhatIfPreference
+        }
+        if ($PSBoundParameters.ContainsKey('Confirm')) {
+            $recoveryArguments.Confirm = [bool]$PSBoundParameters['Confirm']
+        }
+        $requestedWhatIfPreference = $WhatIfPreference
+        try {
+            # The child receives its own explicit -WhatIf value. Clear the
+            # parent preference so read-only status commands do not inherit a
+            # second nested WhatIf scope and suppress Get-FileHash internals.
+            $WhatIfPreference = $false
+            & (Join-Path $PSScriptRoot 'Recover-LabHydration.ps1') @recoveryArguments
+        } finally {
+            $WhatIfPreference = $requestedWhatIfPreference
+        }
     }
     'Purge' {
         & (Join-Path $PSScriptRoot 'Test-Lab.ps1') -Name $Name

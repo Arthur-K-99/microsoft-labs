@@ -37,11 +37,21 @@ failure, security, operational, and migration scenarios.
 
 Every lab follows the same loop:
 
-> Build -> validate -> observe -> break -> diagnose -> recover -> automate -> explain
+> Deploy foundation -> verify the starting point -> configure it yourself ->
+> observe -> break -> diagnose -> repair -> explain
 
-Passing a deployment script is only the beginning. A completed lab must make
-the system's behavior understandable and reproducible, including negative tests
-and failure recovery.
+Automation removes prerequisite toil; it does not perform the lesson. Passing a
+deployment script means only that the learner has a healthy place to start.
+The learner then uses native administrative tools to create the state named in
+the learning objectives.
+
+Automation comes after understanding. A later exercise may ask the learner to
+turn a previously completed manual procedure into PowerShell, DSC, Bicep, or
+another repeatable form. That automation is itself the lesson; it is not a
+substitute for the first encounter with the technology.
+
+The repository-wide contract is defined in
+[learning-model.md](learning-model.md).
 
 ## Resource and access classes
 
@@ -70,13 +80,16 @@ Each lab must include all applicable items below:
    flows.
 2. CPU, memory, disk, media, license, tenant, and estimated cloud-cost
    requirements.
-3. A unique wildcard-free prefix, `LabConfig.ps1`, pinned `media.json`, and a
-   lab README.
-4. Idempotent configuration in versioned scripts, normally
-   `scripts\Configure.ps1`; no critical setting may exist only as a manual VM
-   edit.
-5. An automated `tests\Test-Lab.ps1` runtime acceptance hook with positive and
-   negative assertions. It must accept the required `-RunPath` parameter.
+3. A unique wildcard-free prefix, `LabConfig.ps1`, pinned `media.json`, a lab
+   README for operation, and a short `LEARN.md` that starts with one guided
+   learner-owned task.
+4. An explicit automation boundary: what deployment prepares, the exact
+   starting state, what the learner configures, and what must still be absent
+   when `Up` finishes. A foundation hook must not complete a learning
+   objective.
+5. An observational `tests\Test-Lab.ps1` hook that verifies foundation
+   readiness and learner outcomes without remediation. It must accept the
+   required `-RunPath` parameter.
 6. Native administration and troubleshooting commands, plus the relevant
    advanced tools.
 7. At least one deliberate break/fix exercise; advanced labs should have two or
@@ -84,22 +97,34 @@ Each lab must include all applicable items below:
 8. Security, monitoring, patching, backup, rollback, and secret-handling
    considerations.
 9. Machine-readable test evidence and a short operator runbook explaining the
-   expected state, common failures, and recovery path.
-10. Reboot/idempotence proof, cleanup, clean redeployment, and a recorded last
-    validated date, commit, product version, and known limitations.
+   starting state, exercise states, normal progress messages, common failures,
+   and the recovery path. Tests report evidence; they never make a failing
+   exercise pass.
+10. Foundation rebuild proof, an explicit reset to the same starting point,
+    cleanup, and a recorded last validated date, commit, product version, and
+    known limitations.
 
-## Current validated state
+## Current engineering state
 
 This section is a dated snapshot. A fresh task must verify the branch, worktree,
 and runtime state before acting on it.
 
-### Last verified: July 15, 2026
+### Last reviewed: July 25, 2026
 
 - The checksum-pinned MSLab, media-manifest, PowerShell/Pester, and GitHub
   Actions baseline is merged.
-- The Lab 02/lifecycle milestone is commit `ab76eb8` on
-  `codex/win11-domain-client` in this snapshot. Confirm whether it has since
-  merged before branching for Lab 03.
+- Lab 02 remains the last fully recorded end-to-end lifecycle validation. Its
+  historical milestone was commit `ab76eb8` on
+  `codex/win11-domain-client`; verify current Git history rather than assuming
+  that branch still describes the worktree.
+- Lab 03 defines a DC/Management/Client01 foundation. Its hook installs
+  prerequisite tools, checks foundation and negative LAPS state, and creates
+  authenticated `Foundation` checkpoints. `Session` enters Management without
+  revealing the generated credential; `Reset` restores those checkpoints
+  explicitly.
+- Lab 03 source validation passes. Its fresh three-VM foundation deployment
+  and authenticated Foundation restore have been exercised. The complete
+  guided learner exercise and repeat remain the end-to-end learning milestone.
 - The source of truth is the repository; `.run\` is disposable runtime state.
 - The shared Server 2025 Core, Server 2025 Desktop Experience, Windows 11, and
   tools parent disks remain under `.run\parent-disks`.
@@ -108,6 +133,9 @@ and runtime state before acting on it.
 - Both existing introductory labs still use MSLab's public template password;
   repository validation warns about it. They are isolated teaching labs, not a
   credential pattern to carry into Lab 03 or any connected environment.
+- Lab 03 chooses and protects its own runtime credentials automatically.
+  Its learner-session action uses the protected value without requiring the
+  user to invent, reset, print, or manually copy a password.
 
 ### `01-hello-lab`
 
@@ -136,7 +164,7 @@ From an elevated PowerShell at the repository root:
 
 ```powershell
 git status --short --branch
-.\tools\Lab.ps1 Status 02-win11-domain-client
+.\tools\Lab.ps1 Status 03-ad-security-baseline
 .\tools\Test-Lab.ps1
 $pesterMajor = (Get-Module -ListAvailable Pester |
     Sort-Object Version -Descending |
@@ -148,97 +176,92 @@ if ($pesterMajor -ge 5) {
 }
 ```
 
-Preserve unrelated worktree changes. Rebuild Lab 02 only for replay or
-comparison; Lab 03 can reuse its shared parent disks without keeping Lab 02
-deployed.
+Preserve unrelated worktree changes and `.run\parent-disks`. The next milestone
+is to complete the Lab 03 learner guide, observe the configured and broken
+states, restore Foundation, and repeat the exercise.
 
 ## Active milestone: `03-ad-security-baseline`
 
-Build a reproducible Active Directory endpoint-security baseline on the proven
-Server 2025 and Windows 11 foundation. This lab introduces the security and
-test contracts that all later labs inherit.
+Lab 03 is a learner-built Active Directory security workshop. Its first
+deliverable is Windows LAPS fundamentals. Deployment stops at a healthy
+prerequisite environment; the learner performs the LAPS work with guided
+native tools. Source validation is complete only after repository tests pass;
+live validation additionally requires a fresh deploy, full exercise, reset,
+and repeat.
 
 **Depends on:** `02-win11-domain-client`
 
-**Class:** `medium`
+**Class:** `small`
 
 ### Learning objectives
 
-- Design administrative boundaries instead of using Domain Admin for routine
-  work.
-- Apply, compare, and explain applicable Microsoft security baselines; pin the
-  downloaded baseline artifacts and document every intentional deviation.
-- Operate Windows LAPS, advanced audit policy, host firewall policy, PowerShell
-  logging, and Windows Event Forwarding.
-- Prove both allowed delegation and denied cross-tier behavior.
-- Express OU, group, GPO, subscription, and validation state as code.
+- Explain what Windows LAPS protects and where its state is stored.
+- Extend the AD schema for Windows LAPS using the native cmdlet.
+- Create the target OU and delegate computer self-permission.
+- Create, configure, and link a LAPS GPO.
+- Apply policy to a client and verify it through event logs, `gpresult`, AD,
+  and LAPS cmdlets.
+- Delegate password read/reset rights, then prove an authorized and
+  unauthorized result.
+- Break one LAPS prerequisite, diagnose the evidence, and repair it.
 
-### Proposed topology
+### Foundation prepared by automation
 
-| VM | OS | Security plane and role |
-|----|----|-------------------------|
-| `DC` | Windows Server 2025 | Tier 0: AD DS, DNS, DHCP, and Group Policy. |
-| `PAW01` | Windows 11 Enterprise 25H2 | Tier 0 privileged access workstation with only the required RSAT tools. |
-| `Management` | Windows Server 2025 Core | Tier 1 automation and server-management endpoint; Tier 0 interactive logon is denied. |
-| `Support01` | Windows 11 Enterprise 25H2 | Tier 2 help-desk administration workstation; Tier 0 and Tier 1 logon is denied. |
-| `Client01` | Windows 11 Enterprise 25H2 | Tier 2 managed user endpoint. |
-| `Collector` | Windows Server 2025 Core | Security event collector; no reusable Tier 0 credential is exposed to it. |
+| VM | OS | Starting role |
+|---|---|---|
+| `DC` | Windows Server 2025 | Healthy disposable AD DS, DNS, DHCP, and Group Policy prerequisite |
+| `Management` | Windows Server 2025 | Domain-joined learner administration endpoint with required consoles/cmdlets |
+| `Client01` | Windows 11 Enterprise 25H2 | Domain-joined target with no lab-created LAPS policy applied |
 
-The Hyper-V host can control every guest and is therefore part of the effective
-control plane. The lab teaches logical tier separation; true production
-isolation also requires appropriately separated hosts, identities, devices,
-networks, and operational processes.
+Automation may create and join these machines, generate the disposable
+credential, install prerequisite management tools, verify DNS/secure-channel
+health, and create a `Foundation` checkpoint.
 
-### Capabilities
+When `Up` finishes, automation must **not** have:
 
-- Separate identity-admin, server-admin, help-desk, and everyday user accounts.
-- Runtime-provided lab credentials with no public template password or reusable
-  secret committed to source, staged into transcripts, or baked into parents.
-- Separate Tier 0, server, workstation, user, service-account, and quarantine
-  OUs with delegated administration.
-- Logon restrictions that keep higher-tier credentials off lower-tier assets.
-- Windows LAPS with password backup to AD, scoped read/reset delegation, and
-  auditable rotation.
-- Applicable Windows Server 2025 and Windows 11 security baselines, with pinned
-  inputs and a documented delta from the chosen baseline.
-- Defender Firewall baseline by profile and explicit management flows.
-- Advanced audit policy and protected PowerShell module, script-block, and
-  transcription logging.
-- Windows Event Forwarding from client and server systems to `Collector`.
-- Reproducible GPO creation plus backup/import evidence.
-- Versioned `scripts\Configure.ps1` and automated
-  `tests\Test-Lab.ps1` hooks.
+- extended the LAPS schema;
+- created or linked a LAPS GPO;
+- delegated LAPS permissions;
+- enabled LAPS policy on `Client01`;
+- backed up or retrieved a LAPS password; or
+- configured tiering, SCT security baselines, WEF, or lab-specific
+  firewall/audit policy.
 
-### Acceptance criteria
+### Learner workflow
 
-- Automated assertions verify the intended effective policy values; a
-  `gpresult` report is saved as supporting evidence rather than treated as the
-  only test.
-- Allowed help-desk and server-admin operations succeed, while standard-user,
-  unauthorized LAPS, and cross-tier operations fail.
-- A forced LAPS rotation changes the password; an authorized role can retrieve
-  it and an unauthorized role cannot.
-- A generated PowerShell and security canary event arrives at `Collector`
-  within a documented timeout, including the expected event IDs and source.
-- One intended management flow succeeds and one prohibited firewall flow is
-  demonstrably blocked and logged.
-- Higher-tier accounts are denied interactive logon to lower-tier assets.
-- Source, staged configuration, logs, and reusable images contain neither the
-  public template password nor the runtime lab credential.
-- Configuration succeeds twice, effective policy remains after reboot, and no
-  secret or transcription output is exposed to an unauthorized user.
-- `Lab.ps1 Test` runs the lab-owned runtime assertions, not only source/media
-  validation.
-- Cleanup and clean redeployment recreate the same OU, group, GPO, LAPS, and
-  event-subscription state without manual VM-only changes.
+`LEARN.md` provides one task at a time:
 
-### Implementation boundary
+1. Confirm the clean starting state.
+2. Extend the schema.
+3. Create the OU and permission boundary.
+4. Build and link the policy.
+5. Apply and observe it on `Client01`.
+6. Retrieve and rotate the password with authorized access.
+7. Prove that an unauthorized identity cannot read it.
+8. Break one prerequisite, diagnose it, and repair it.
+9. Reset to the `Foundation` checkpoint.
 
-Keep topology in `LabConfig.ps1`. Put security configuration in small,
-versioned functions or DSC resources under the lab directory. Keep tests
-read-only except for clearly labeled canary generation and LAPS-rotation test
-fixtures. AD CS, multi-site AD, forest trusts, hybrid identity, and destructive
-identity attack simulation belong to later labs.
+The guide explains each consequential choice but does not collapse the lesson
+into a repository script. Native GPMC, AD Administrative Center, Event Viewer,
+`gpresult`, and Windows LAPS cmdlets are the primary tools.
+
+### Tests and reset
+
+- The initial `Test` verifies foundation health and confirms that lesson-owned
+  LAPS state is absent.
+- Exercise checks are read-only and report which outcomes are present.
+- Tests never extend the schema, create a GPO, delegate rights, run a repair,
+  or rotate a password.
+- Reset is an explicit checkpoint restore, separate from `Test`.
+- A completed exercise is successful when the learner can explain the policy
+  path and diagnose the deliberate failure, not merely when a script exits
+  zero.
+
+### Later security modules
+
+Tiering and delegation, SCT baseline analysis, audit/firewall policy, and WEF
+will receive their own guided modules under the same learning contract after
+the LAPS module is reliable.
 
 ## Curriculum overview
 
@@ -255,6 +278,12 @@ Phases are progression gates, not a claim that every numbered lab is a hard
 dependency. Specialty tracks can run in parallel after their listed
 prerequisites are complete.
 
+Every curriculum entry below describes work the learner performs. Automation
+may provide the prerequisite machines, network, base domain, media, credentials,
+and reset path; it must not pre-complete the listed technology. A later entry
+may inherit a result from an earlier completed lab only when that dependency is
+stated explicitly.
+
 The earlier `04-adcs-pki`, `05-failover-cluster-s2d`, and
 `06-hybrid-identity` entries were provisional and had no lab directories. They
 are deliberately reordered below: enterprise AD and network operations now
@@ -265,7 +294,7 @@ safe tenant foundation precedes hybrid identity.
 
 | Lab | Build and learn | Depends on | Class |
 |-----|-----------------|------------|-------|
-| `03-ad-security-baseline` | Administrative tiers, LAPS, GPO baselines, firewall, auditing, PowerShell logging, WEF, and automated security assertions. | 02 | `medium` |
+| `03-ad-security-baseline` | Hands-on Windows LAPS first: the learner extends the schema, delegates rights, builds policy, verifies rotation/access, and repairs a deliberate failure. Later security topics become separate guided modules. | 02 | `small` |
 | `04-ad-enterprise-topology` | A second DC, Sites and Services, subnets, site links, replication, FSMO/GC placement, time hierarchy, gMSAs, RODC, metadata cleanup, and health baselines. | 03 | `medium` |
 | `05-dns-dhcp-ipam` | Secure dynamic DNS, delegation, conditional forwarding, aging/scavenging, DNSSEC concepts, DHCP failover, policies/options, IPAM, and packet-level diagnosis. | 04 | `medium` |
 | `06-adcs-pki` | Offline standalone root CA, enterprise issuing CA, AIA/CRL, templates, enrollment, auto-enrollment, OCSP/revocation, key protection, and CA recovery. | 03, 04, 05 | `medium`, `licensed` |
@@ -487,10 +516,19 @@ manifest-driven shared-parent provenance, and Server/DC hydration.
 individual stages remain real, resumable checkpoints.
 
 Every advanced lab should stage its `scripts\` and `tests\` content under
-`LabContent\`, fingerprint it, and expose runtime acceptance through
-`Lab.ps1 Test`. `Cleanup` is the normal parking state and retains reusable
-prepared state. `Purge` is the guarded delete-only reset after cleanup and must
-preserve the shared parent-disk store.
+`LabContent\`, fingerprint it, and expose read-only foundation/outcome checks
+through `Lab.ps1 Test`. A staged script may prepare prerequisites, but it must
+not perform the current lesson. `Cleanup` is the normal parking state and
+retains reusable prepared state. `Purge` is the guarded delete-only reset after
+cleanup and must preserve the shared parent-disk store.
+
+`Up` restages current lab-owned content before a trusted incremental
+foundation resume. Foundation hooks must distinguish credential rejection,
+authentication without authorization, and verified prerequisite readiness.
+They stop before learner-owned configuration. When the learner later changes
+authorization or policy, the guide explains how to obtain a fresh token and
+how to verify the result; the test observes it without applying or repairing
+the policy.
 
 Repository-wide checks remain:
 
@@ -533,6 +571,9 @@ were reviewed for this roadmap on July 15, 2026:
 
 - [Windows Server documentation](https://learn.microsoft.com/en-us/windows-server/)
 - [Active Directory administrative tier model](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/tier-model)
+- [Restricted Groups behavior](https://learn.microsoft.com/en-us/troubleshoot/windows-server/group-policy/description-of-group-policy-restricted-groups)
+- [Group Membership policy-file syntax](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpsb/261a0469-65bd-40b2-95b8-3e802a3d1a9c)
+- [GPO version-number update requirements](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpol/70fd86b1-926a-4dcf-9ce7-6f9d2149c20d)
 - [Storage Spaces Direct overview](https://learn.microsoft.com/en-us/windows-server/storage/storage-spaces/storage-spaces-direct-overview)
 - [Microsoft Entra synchronization tools](https://learn.microsoft.com/en-us/entra/identity/hybrid/sync-tools)
 - [Cloud Sync and Connect Sync decision guide](https://learn.microsoft.com/en-us/entra/identity/hybrid/cloud-sync/connect-to-cloud-sync-decision-guide)
@@ -551,13 +592,13 @@ Use this prompt to resume from a new Codex task:
 
 > From the repository root, read `README.md`, `docs/roadmap.md`,
 > `docs/mslab.md`, `docs/isos.md`, and
-> `labs/02-win11-domain-client/README.md`. Run
+> `labs/03-ad-security-baseline/README.md`. Read
+> `labs/03-ad-security-baseline/LEARN.md` to preserve the deliberately simple
+> learner path. Run
 > `git status --short --branch` and preserve all unrelated worktree changes.
-> Verify whether the Lab 02/lifecycle milestone is merged, then run
-> `.\tools\Lab.ps1 Status 02-win11-domain-client`,
-> `.\tools\Test-Lab.ps1`, and the Pester-version-compatible test command under
-> **Verify the handoff**.
-> Implement `03-ad-security-baseline` according to the active-milestone spec.
-> Preserve `.run\parent-disks`, create versioned configuration and a lab-owned
-> runtime acceptance hook, exercise an intentional failure, and prove cleanup
-> plus clean redeployment before calling the lab complete.
+> Read `docs/learning-model.md` first. Preserve `.run\parent-disks`. Validate
+> the current source with `.\tools\Test-Lab.ps1` and the Pester-compatible
+> repository command. The next milestone is a fresh Lab 03 deployment,
+> completing `LEARN.md` through native tools, confirming observational test
+> output, restoring the `Foundation` checkpoints, and repeating the clean-start
+> check. Record live runtime validation only after those steps succeed.
