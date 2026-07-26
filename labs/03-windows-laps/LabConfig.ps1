@@ -29,7 +29,7 @@ $LabConfig = @{
     CredentialEnvironmentVariable = $credentialEnvironmentVariable
     DomainName                    = 'corp.contoso.com'
 
-    Prefix                        = 'MSLab-03-ad-security-'
+    Prefix                        = 'MSLab-03-windows-laps-'
 
     DCEdition                     = '4'      # Windows Server Datacenter
     Internet                      = $true

@@ -27,13 +27,13 @@ Open an **elevated Windows PowerShell** prompt on the host, change to the
 repository root, and enter the learner session:
 
 ```powershell
-.\tools\Lab.ps1 Session 03-ad-security-baseline
+.\tools\Lab.ps1 Session 03-windows-laps
 ```
 
 You should see a prompt similar to:
 
 ```text
-[MSLab-03-ad-security-Management]: PS C:\Users\LabAdmin\Documents>
+[MSLab-03-windows-laps-Management]: PS C:\Users\LabAdmin\Documents>
 ```
 
 That prefix means you are on `Management` as the generated lab administrator.
@@ -59,7 +59,7 @@ Import-Module LAPS
 
 **Expected:**
 
-- computer name: `MSLab-03-ad-security-Management`;
+- computer name: `MSLab-03-windows-laps-Management`;
 - identity: `CORP\LabAdmin`; and
 - no module import errors.
 
@@ -978,7 +978,7 @@ absent after Group Policy removes settings that no longer apply.
 > window**, change to the repository root, and run:
 
 ```powershell
-.\tools\Lab.ps1 Test 03-ad-security-baseline
+.\tools\Lab.ps1 Test 03-windows-laps
 ```
 
 **Expected:** The observer reports
@@ -1059,7 +1059,7 @@ Run the observer again from the second host window, or exit the learner session
 and run it from the host:
 
 ```powershell
-.\tools\Lab.ps1 Test 03-ad-security-baseline
+.\tools\Lab.ps1 Test 03-windows-laps
 ```
 
 **Expected:** `Learner state: CORRECT`.
@@ -1131,7 +1131,7 @@ will stop.
 From the elevated **Host** prompt, observe the completed work:
 
 ```powershell
-.\tools\Lab.ps1 Test 03-ad-security-baseline
+.\tools\Lab.ps1 Test 03-windows-laps
 ```
 
 **Expected:** `Learner state: CORRECT`.
@@ -1139,7 +1139,7 @@ From the elevated **Host** prompt, observe the completed work:
 When you intentionally want to discard the entire exercise:
 
 ```powershell
-.\tools\Lab.ps1 Reset 03-ad-security-baseline
+.\tools\Lab.ps1 Reset 03-windows-laps
 ```
 
 Confirm the warning. Reset authenticates the recorded VM and checkpoint IDs,
@@ -1150,7 +1150,7 @@ preserves `.run\parent-disks`.
 After the VMs finish starting, you can verify the clean state:
 
 ```powershell
-.\tools\Lab.ps1 Test 03-ad-security-baseline
+.\tools\Lab.ps1 Test 03-windows-laps
 ```
 
 **Expected:** `Learner state: CLEAN START`.
@@ -1161,7 +1161,7 @@ Use evidence before making another change.
 
 | Symptom | Likely boundary | Read-only evidence |
 |---|---|---|
-| The Session command returns to the host prompt | No interactive learner session | Re-run `Lab.ps1 Session`; verify the prompt begins with `[MSLab-03-ad-security-Management]` |
+| The Session command returns to the host prompt | No interactive learner session | Re-run `Lab.ps1 Session`; verify the prompt begins with `[MSLab-03-windows-laps-Management]` |
 | `Get-ADComputer` is not recognized | Wrong computer or module context | Check `$env:COMPUTERNAME`, `whoami`, and `Get-Module -ListAvailable ActiveDirectory` |
 | Schema update is denied | Forest-level authorization | Check `whoami /groups` and confirm the disposable lab administrator context |
 | No LAPS policy key exists | OU or GPO scope | Check the computer DN, GPO link, and `gpresult /scope computer /r` |

@@ -164,7 +164,7 @@ From an elevated PowerShell at the repository root:
 
 ```powershell
 git status --short --branch
-.\tools\Lab.ps1 Status 03-ad-security-baseline
+.\tools\Lab.ps1 Status 03-windows-laps
 .\tools\Test-Lab.ps1
 $pesterMajor = (Get-Module -ListAvailable Pester |
     Sort-Object Version -Descending |
@@ -180,7 +180,7 @@ Preserve unrelated worktree changes and `.run\parent-disks`. The next milestone
 is to complete the Lab 03 learner guide, observe the configured and broken
 states, restore Foundation, and repeat the exercise.
 
-## Active milestone: `03-ad-security-baseline`
+## Active milestone: `03-windows-laps`
 
 Lab 03 is a learner-built Active Directory security workshop. Its first
 deliverable is Windows LAPS fundamentals. Deployment stops at a healthy
@@ -294,7 +294,7 @@ safe tenant foundation precedes hybrid identity.
 
 | Lab | Build and learn | Depends on | Class |
 |-----|-----------------|------------|-------|
-| `03-ad-security-baseline` | Hands-on Windows LAPS first: the learner extends the schema, delegates rights, builds policy, verifies rotation/access, and repairs a deliberate failure. Later security topics become separate guided modules. | 02 | `small` |
+| `03-windows-laps` | Hands-on Windows LAPS first: the learner extends the schema, delegates rights, builds policy, verifies rotation/access, and repairs a deliberate failure. Later security topics become separate guided modules. | 02 | `small` |
 | `04-ad-enterprise-topology` | A second DC, Sites and Services, subnets, site links, replication, FSMO/GC placement, time hierarchy, gMSAs, RODC, metadata cleanup, and health baselines. | 03 | `medium` |
 | `05-dns-dhcp-ipam` | Secure dynamic DNS, delegation, conditional forwarding, aging/scavenging, DNSSEC concepts, DHCP failover, policies/options, IPAM, and packet-level diagnosis. | 04 | `medium` |
 | `06-adcs-pki` | Offline standalone root CA, enterprise issuing CA, AIA/CRL, templates, enrollment, auto-enrollment, OCSP/revocation, key protection, and CA recovery. | 03, 04, 05 | `medium`, `licensed` |
@@ -592,8 +592,8 @@ Use this prompt to resume from a new Codex task:
 
 > From the repository root, read `README.md`, `docs/roadmap.md`,
 > `docs/mslab.md`, `docs/isos.md`, and
-> `labs/03-ad-security-baseline/README.md`. Read
-> `labs/03-ad-security-baseline/LEARN.md` to preserve the deliberately simple
+> `labs/03-windows-laps/README.md`. Read
+> `labs/03-windows-laps/LEARN.md` to preserve the deliberately simple
 > learner path. Run
 > `git status --short --branch` and preserve all unrelated worktree changes.
 > Read `docs/learning-model.md` first. Preserve `.run\parent-disks`. Validate

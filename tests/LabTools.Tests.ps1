@@ -1596,7 +1596,7 @@ Describe 'Repository validation' {
     }
 
     It 'defines the three-VM Lab 03 learning foundation' {
-        $configPath = Join-Path $repoRoot 'labs\03-ad-security-baseline\LabConfig.ps1'
+        $configPath = Join-Path $repoRoot 'labs\03-windows-laps\LabConfig.ps1'
         $config = & {
             param($Path)
             . $Path
@@ -1621,7 +1621,7 @@ Describe 'Repository validation' {
             'Lab 03 must use the protected generated-credential channel'
 
         $manifest = Read-Utf8Text -Path (
-            Join-Path $repoRoot 'labs\03-ad-security-baseline\media.json'
+            Join-Path $repoRoot 'labs\03-windows-laps\media.json'
         ) | ConvertFrom-Json
         Assert-True (@($manifest.media).Count -eq 2) `
             'Lab 03 should require only Server and Windows 11 installation media'
@@ -1630,7 +1630,7 @@ Describe 'Repository validation' {
     }
 
     It 'keeps Lab 03 foundation automation outside the Windows LAPS lesson' {
-        $scriptsRoot = Join-Path $repoRoot 'labs\03-ad-security-baseline\scripts'
+        $scriptsRoot = Join-Path $repoRoot 'labs\03-windows-laps\scripts'
         $forbiddenCommands = @(
             'Update-LapsADSchema',
             'New-ADOrganizationalUnit',
@@ -1681,7 +1681,7 @@ Describe 'Repository validation' {
     }
 
     It 'keeps the Lab 03 runtime test observational' {
-        $testPath = Join-Path $repoRoot 'labs\03-ad-security-baseline\tests\Test-Lab.ps1'
+        $testPath = Join-Path $repoRoot 'labs\03-windows-laps\tests\Test-Lab.ps1'
         $tokens = $null
         $errors = $null
         $ast = [Management.Automation.Language.Parser]::ParseFile(
@@ -1756,11 +1756,11 @@ Describe 'Repository validation' {
         $labToolPath = Join-Path $repoRoot 'tools\Lab.ps1'
         $labTool = Read-Utf8Text -Path $labToolPath
         $sessionPath = Join-Path $repoRoot `
-            'labs\03-ad-security-baseline\scripts\Enter-LearnerSession.ps1'
+            'labs\03-windows-laps\scripts\Enter-LearnerSession.ps1'
         $resetPath = Join-Path $repoRoot `
-            'labs\03-ad-security-baseline\scripts\Reset-Foundation.ps1'
+            'labs\03-windows-laps\scripts\Reset-Foundation.ps1'
         $configurePath = Join-Path $repoRoot `
-            'labs\03-ad-security-baseline\scripts\Configure.ps1'
+            'labs\03-windows-laps\scripts\Configure.ps1'
         $session = Read-Utf8Text -Path $sessionPath
         $reset = Read-Utf8Text -Path $resetPath
         $configure = Read-Utf8Text -Path $configurePath
@@ -1800,7 +1800,7 @@ Describe 'Repository validation' {
 
     It 'creates the Foundation checkpoint only after clean-start assertions' {
         $configurePath = Join-Path $repoRoot `
-            'labs\03-ad-security-baseline\scripts\Configure.ps1'
+            'labs\03-windows-laps\scripts\Configure.ps1'
         $source = Read-Utf8Text -Path $configurePath
         $checkpointOffset = $source.IndexOf('Checkpoint-VM', [StringComparison]::Ordinal)
         Assert-True ($checkpointOffset -gt 0) 'Lab 03 does not create a Foundation checkpoint'
@@ -1822,10 +1822,10 @@ Describe 'Repository validation' {
 
     It 'documents a sequential native-tools Windows LAPS exercise' {
         $learn = Read-Utf8Text -Path (
-            Join-Path $repoRoot 'labs\03-ad-security-baseline\LEARN.md'
+            Join-Path $repoRoot 'labs\03-windows-laps\LEARN.md'
         )
         $readme = Read-Utf8Text -Path (
-            Join-Path $repoRoot 'labs\03-ad-security-baseline\README.md'
+            Join-Path $repoRoot 'labs\03-windows-laps\README.md'
         )
         foreach ($required in
             '## 1. Inspect the clean start',
@@ -1849,7 +1849,7 @@ Describe 'Repository validation' {
             'Expire now',
             'Break scope',
             'In your own words',
-            'Lab.ps1 Reset 03-ad-security-baseline') {
+            'Lab.ps1 Reset 03-windows-laps') {
             Assert-True ($learn -cmatch [regex]::Escape($required)) `
                 "Lab 03 learner guide is missing '$required'"
         }
@@ -1876,7 +1876,7 @@ Describe 'Repository validation' {
             'The learner guide asks the learner to extract or manipulate the lab password'
         $foundationCollector = Read-Utf8Text -Path (
             Join-Path $repoRoot (
-                'labs\03-ad-security-baseline\scripts\guest\Get-FoundationState.ps1'
+                'labs\03-windows-laps\scripts\guest\Get-FoundationState.ps1'
             )
         )
         Assert-True ($foundationCollector -notmatch 'Get-Acl\s+-LiteralPath') `

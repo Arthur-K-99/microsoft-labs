@@ -79,9 +79,9 @@ move a computer, change AD, change policy, or restore a checkpoint.
 From an elevated Windows PowerShell prompt at the repository root:
 
 ```powershell
-.\tools\Lab.ps1 Up 03-ad-security-baseline -MediaRoot .\ISOs
-.\tools\Lab.ps1 Test 03-ad-security-baseline
-.\tools\Lab.ps1 Session 03-ad-security-baseline
+.\tools\Lab.ps1 Up 03-windows-laps -MediaRoot .\ISOs
+.\tools\Lab.ps1 Test 03-windows-laps
+.\tools\Lab.ps1 Session 03-windows-laps
 ```
 
 `Session` opens PowerShell Direct on `Management` as `CORP\LabAdmin` using the
@@ -97,9 +97,9 @@ administrator**, select a VM, and choose **Connect**:
 
 | Foundation role | Hyper-V VM name |
 |---|---|
-| Domain controller | `MSLab-03-ad-security-DC` |
-| Management desktop | `MSLab-03-ad-security-Management` |
-| Windows client | `MSLab-03-ad-security-Client01` |
+| Domain controller | `MSLab-03-windows-laps-DC` |
+| Management desktop | `MSLab-03-windows-laps-Management` |
+| Windows client | `MSLab-03-windows-laps-Client01` |
 
 Sign in to any of them as `CORP\LabAdmin`. The built-in
 `Client01\Administrator` account is disabled at Foundation and later becomes
@@ -110,7 +110,7 @@ screen. From an elevated host PowerShell prompt at the repository root, copy
 the protected run password to the host clipboard without displaying it:
 
 ```powershell
-(Import-Clixml -LiteralPath '.\.run\labs\03-ad-security-baseline\.lab-credential.clixml').GetNetworkCredential().Password |
+(Import-Clixml -LiteralPath '.\.run\labs\03-windows-laps\.lab-credential.clixml').GetNetworkCredential().Password |
     Set-Clipboard
 ```
 
@@ -137,7 +137,7 @@ the protected credential matching the deployed domain.
 Run this from an elevated host prompt at any point:
 
 ```powershell
-.\tools\Lab.ps1 Test 03-ad-security-baseline
+.\tools\Lab.ps1 Test 03-windows-laps
 ```
 
 The command first validates source/media, then reports foundation health and
@@ -151,7 +151,7 @@ remediation.
 Reset is deliberate and destructive to learner changes:
 
 ```powershell
-.\tools\Lab.ps1 Reset 03-ad-security-baseline
+.\tools\Lab.ps1 Reset 03-windows-laps
 ```
 
 The command authenticates the recorded VM and checkpoint IDs, asks for

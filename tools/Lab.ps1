@@ -52,15 +52,15 @@
 .EXAMPLE
     .\tools\Lab.ps1 Up 02-win11-domain-client -MediaRoot .\ISOs
 .EXAMPLE
-    .\tools\Lab.ps1 Up 03-ad-security-baseline -MediaRoot .\ISOs -Incremental
+    .\tools\Lab.ps1 Up 03-windows-laps -MediaRoot .\ISOs -Incremental
 .EXAMPLE
-    .\tools\Lab.ps1 Session 03-ad-security-baseline
+    .\tools\Lab.ps1 Session 03-windows-laps
 .EXAMPLE
-    .\tools\Lab.ps1 Reset 03-ad-security-baseline
+    .\tools\Lab.ps1 Reset 03-windows-laps
 .EXAMPLE
     .\tools\Lab.ps1 Cleanup 02-win11-domain-client
 .EXAMPLE
-    .\tools\Lab.ps1 Recover 03-ad-security-baseline
+    .\tools\Lab.ps1 Recover 03-windows-laps
 .EXAMPLE
     .\tools\Lab.ps1 Purge 02-win11-domain-client
 .EXAMPLE

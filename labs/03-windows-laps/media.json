@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "lab": "03-ad-security-baseline",
+  "lab": "03-windows-laps",
   "media": [
     {
       "id": "windows-server-2025",

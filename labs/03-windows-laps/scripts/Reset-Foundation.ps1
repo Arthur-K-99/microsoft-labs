@@ -18,7 +18,7 @@ if (-not (Test-Path -LiteralPath $foundationPath -PathType Leaf)) {
 }
 $record = Get-Content -LiteralPath $foundationPath -Raw | ConvertFrom-Json
 if ($record.schemaVersion -ne 1 -or
-    $record.lab -ne '03-ad-security-baseline' -or
+    $record.lab -ne '03-windows-laps' -or
     $record.checkpointName -ne 'Foundation') {
     throw 'The Foundation checkpoint record is invalid.'
 }

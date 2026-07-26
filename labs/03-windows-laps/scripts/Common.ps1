@@ -8,8 +8,8 @@ function Assert-Lab03RunPath {
         throw "Lab run path is not a directory: $RunPath"
     }
     $resolved = (Resolve-Path -LiteralPath $RunPath).Path
-    if ([IO.Path]::GetFileName($resolved) -ne '03-ad-security-baseline') {
-        throw "RunPath must end in 03-ad-security-baseline: $resolved"
+    if ([IO.Path]::GetFileName($resolved) -ne '03-windows-laps') {
+        throw "RunPath must end in 03-windows-laps: $resolved"
     }
     foreach ($required in 'LabConfig.ps1', 'LabContent') {
         if (-not (Test-Path -LiteralPath (Join-Path $resolved $required))) {

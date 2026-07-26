@@ -170,7 +170,7 @@ try {
     if ($createdFoundation) {
         $foundationRecord = [ordered]@{
             schemaVersion = 1
-            lab = '03-ad-security-baseline'
+            lab = '03-windows-laps'
             checkpointName = 'Foundation'
             createdAtUtc = [DateTime]::UtcNow.ToString('o')
             learnerStateInitiallyAbsent = $true
@@ -196,7 +196,7 @@ try {
             ConvertFrom-Json
         Assert-FoundationCondition (
             $foundationRecord.schemaVersion -eq 1 -and
-            $foundationRecord.lab -eq '03-ad-security-baseline' -and
+            $foundationRecord.lab -eq '03-windows-laps' -and
             $foundationRecord.checkpointName -eq 'Foundation' -and
             [bool]$foundationRecord.learnerStateInitiallyAbsent
         ) 'The existing Foundation authentication record is invalid.'
@@ -217,7 +217,7 @@ try {
     Write-Host 'Lab 03 foundation is healthy and Windows LAPS remains learner-owned.' `
         -ForegroundColor Green
     Write-Host (
-        'Next: .\tools\Lab.ps1 Session 03-ad-security-baseline'
+        'Next: .\tools\Lab.ps1 Session 03-windows-laps'
     ) -ForegroundColor Cyan
 } finally {
     foreach ($session in @($sessions.Values)) {

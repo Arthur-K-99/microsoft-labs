@@ -86,7 +86,7 @@ if the publisher replaces it in place.
 | Use | OS / edition | ISO build | File name | SHA-256 |
 |-----|--------------|-----------|-----------|---------|
 | Shared server parent disks / `01-hello-lab` | Windows Server 2025 | 26100, June 2026 media | `en-us_windows_server_2025_updated_june_2026_x64_dvd_a2d68429.iso` | `a12d94c66b92a3563a45e1edbc99861da5a46069bf0e6748d9000a47835d9be9` |
-| `02-win11-domain-client` / `03-ad-security-baseline` | Windows 11 Business editions, version 25H2, x64, en-US | 25H2 | `en-us_windows_11_business_editions_version_25h2_x64_dvd_41c521e7.iso` | `2b65df49334b64e9341dc404e9c527bf1b2a9a105e95314a347fd29ac9900581` |
+| `02-win11-domain-client` / `03-windows-laps` | Windows 11 Business editions, version 25H2, x64, en-US | 25H2 | `en-us_windows_11_business_editions_version_25h2_x64_dvd_41c521e7.iso` | `2b65df49334b64e9341dc404e9c527bf1b2a9a105e95314a347fd29ac9900581` |
 
 > Keep this table as a human-readable index, but treat each lab's `media.json`
 > and its SHA-256 as the source of truth.

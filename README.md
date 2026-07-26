@@ -72,7 +72,7 @@ microsoft-labs/
 │   ├── _template/              # README + LEARN skeleton for a new lab
 │   ├── 01-hello-lab/           # minimal smoke-test lab
 │   ├── 02-win11-domain-client/ # Server management + secured Win11 client
-│   └── 03-ad-security-baseline/ # learner-built Windows LAPS exercise
+│   └── 03-windows-laps/ # learner-built Windows LAPS exercise
 └── .run/                       # (gitignored) assembled runs, parent disks, VMs
 ```
 
@@ -120,9 +120,9 @@ Completing the guided exercise remains learner work, not a deployment step.
 Lab 03 also establishes the credential pattern for future labs: `Prepare` or
 `Up` generates a random lab-only credential and protects it with current-user
 DPAPI in the disposable run folder. The learner should not have to invent or
-reuse a password. `Lab.ps1 Session 03-ad-security-baseline` uses that protected
+reuse a password. `Lab.ps1 Session 03-windows-laps` uses that protected
 credential to enter `Management` through PowerShell Direct without displaying
-or copying the password. `Lab.ps1 Reset 03-ad-security-baseline` explicitly
+or copying the password. `Lab.ps1 Reset 03-windows-laps` explicitly
 restores the authenticated `Foundation` checkpoints.
 
 The password is never written to source, runtime `LabConfig.ps1`, command-line
