@@ -1932,6 +1932,183 @@ Describe 'Repository validation' {
             'The LEARN template does not require a day-two operational exercise'
     }
 
+    It 'defines the four-VM Lab 04 enterprise-topology foundation' {
+        $configPath = Join-Path $repoRoot `
+            'labs\04-ad-enterprise-topology\LabConfig.ps1'
+        $config = & {
+            param($Path)
+            . $Path
+            $LabConfig
+        } $configPath
+
+        $vmNames = @($config.VMs | ForEach-Object { [string]$_.VMName })
+        Assert-True ($vmNames.Count -eq 3) `
+            'Lab 04 must declare three members plus MSLab''s implicit DC'
+        Assert-True ((@($vmNames) -join '|') -ceq 'Management|DC02|RODC01') `
+            'Lab 04 members must be Management, DC02, and RODC01'
+        Assert-True (@($config.VMs | Where-Object {
+            $_.ParentVHD -ne 'Win2025_G2.vhdx' -or $_.MGMTNICs -ne 1
+        }).Count -eq 0) `
+            'Lab 04 members must use one NIC and Windows Server Desktop Experience'
+        Assert-True ($config.DHCPscope -eq '10.0.0.0') `
+            'Lab 04 requires the documented 10.0.0.0/24 foundation network'
+        Assert-True ($config.CredentialEnvironmentVariable -eq
+            'MICROSOFT_LABS_CREDENTIAL_PATH' -and -not $config.AdminPassword) `
+            'Lab 04 must use the protected generated-credential channel'
+
+        $manifest = Read-Utf8Text -Path (
+            Join-Path $repoRoot 'labs\04-ad-enterprise-topology\media.json'
+        ) | ConvertFrom-Json
+        Assert-True (@($manifest.media).Count -eq 1 -and
+            @($manifest.media | Where-Object role -eq 'server').Count -eq 1) `
+            'Lab 04 should require only the pinned Windows Server media'
+    }
+
+    It 'keeps Lab 04 foundation automation outside the topology lesson' {
+        $scriptsRoot = Join-Path $repoRoot `
+            'labs\04-ad-enterprise-topology\scripts'
+        $forbiddenCommands = @(
+            'Install-ADDSDomainController',
+            'Uninstall-ADDSDomainController',
+            'New-ADReplicationSite',
+            'New-ADReplicationSubnet',
+            'New-ADReplicationSiteLink',
+            'Set-ADReplicationSiteLink',
+            'Move-ADDirectoryServer',
+            'Move-ADDirectoryServerOperationMasterRole',
+            'Add-KdsRootKey',
+            'New-ADServiceAccount',
+            'Install-ADServiceAccount',
+            'New-GPO',
+            'New-GPLink',
+            'Set-GPRegistryValue',
+            'Remove-ADDomainControllerPasswordReplicationPolicy',
+            'Add-ADDomainControllerPasswordReplicationPolicy'
+        )
+        $violations = @()
+        foreach ($path in @(Get-ChildItem -LiteralPath $scriptsRoot `
+                -Filter '*.ps1' -File -Recurse)) {
+            $tokens = $null
+            $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseFile(
+                $path.FullName,
+                [ref]$tokens,
+                [ref]$errors
+            )
+            Assert-True ($errors.Count -eq 0) "$($path.FullName) did not parse"
+            $violations += @($ast.FindAll({
+                param($node)
+                $node -is [Management.Automation.Language.CommandAst] -and
+                    $node.GetCommandName() -in $forbiddenCommands
+            }, $true) | ForEach-Object {
+                "$($path.Name): $($_.GetCommandName())"
+            })
+        }
+        Assert-True ($violations.Count -eq 0) (
+            'Lab 04 automation performs learner-owned work: ' +
+            ($violations -join ', ')
+        )
+
+        $configure = Read-Utf8Text -Path (
+            Join-Path $scriptsRoot 'Configure.ps1'
+        )
+        foreach ($cleanAssertion in
+            'DomainControllers',
+            'LabSiteCount',
+            'LabSubnetCount',
+            'LabSiteLinkCount',
+            'KdsRootKeyCount',
+            'GmsaCount',
+            'TimeGpoCount') {
+            Assert-True ($configure -cmatch [regex]::Escape($cleanAssertion)) `
+                "Lab 04 Foundation does not assert absent $cleanAssertion"
+        }
+        Assert-True ($configure -match
+            "Checkpoint-VM.*SnapshotName 'Foundation'") `
+            'Lab 04 Foundation does not create the reset checkpoint'
+    }
+
+    It 'keeps Lab 04 tests observational and documents native operations' {
+        $testPath = Join-Path $repoRoot `
+            'labs\04-ad-enterprise-topology\tests\Test-Lab.ps1'
+        $tokens = $null
+        $errors = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile(
+            $testPath,
+            [ref]$tokens,
+            [ref]$errors
+        )
+        Assert-True ($errors.Count -eq 0) 'Lab 04 observational test did not parse'
+        $forbidden = @(
+            'Start-VM',
+            'Stop-VM',
+            'Checkpoint-VM',
+            'Restore-VMSnapshot',
+            'Install-WindowsFeature',
+            'Install-ADDSDomainController',
+            'Uninstall-ADDSDomainController',
+            'New-ADReplicationSite',
+            'New-ADReplicationSubnet',
+            'New-ADReplicationSiteLink',
+            'Move-ADDirectoryServerOperationMasterRole',
+            'Add-KdsRootKey',
+            'New-ADServiceAccount',
+            'Install-ADServiceAccount',
+            'New-GPO',
+            'New-GPLink',
+            'Invoke-GPUpdate',
+            'gpupdate.exe',
+            'Restart-Service'
+        )
+        $mutations = @($ast.FindAll({
+            param($node)
+            $node -is [Management.Automation.Language.CommandAst] -and
+                $node.GetCommandName() -in $forbidden
+        }, $true))
+        Assert-True ($mutations.Count -eq 0) `
+            'Lab 04 tests contain learner configuration, remediation, or reset'
+
+        $testSource = Read-Utf8Text -Path $testPath
+        foreach ($classification in
+            'Learner state: CLEAN START',
+            'Learner state: CONFIGURED',
+            'Learner state: BROKEN - REPLICATION',
+            'Learner state: INCOMPLETE') {
+            Assert-True ($testSource -cmatch [regex]::Escape($classification)) `
+                "Lab 04 test does not classify '$classification'"
+        }
+
+        $learn = Read-Utf8Text -Path (
+            Join-Path $repoRoot 'labs\04-ad-enterprise-topology\LEARN.md'
+        )
+        foreach ($required in
+            '## 1. Confirm the starting point',
+            'Active Directory Sites and Services',
+            'Server Manager',
+            'Group Policy Management',
+            'Active Directory Administrative Center',
+            'repadmin /replsummary',
+            'dcdiag /e /test:Replications',
+            'w32tm /monitor',
+            '## 11. Operate it like an administrator',
+            'Help desk:',
+            'Server administrator:',
+            'Identity operations:',
+            'Higher-tier support:',
+            '## 12. Break, diagnose, and repair replication',
+            '+DISABLE_OUTBOUND_REPL',
+            '-DISABLE_OUTBOUND_REPL',
+            '## 13. Practice metadata cleanup',
+            'Lab.ps1 Reset 04-ad-enterprise-topology',
+            'Model answer') {
+            Assert-True ($learn -cmatch [regex]::Escape($required)) `
+                "Lab 04 learner guide is missing '$required'"
+        }
+        Assert-True ($learn -notmatch
+            '(?im)^\s*Install-ADDSDomainController\b') `
+            'Lab 04 learner guide replaces normal GUI promotion with a script'
+    }
+
     It 'has valid lab definitions and media manifests' {
         & (Join-Path $repoRoot 'tools\Test-Lab.ps1')
     }

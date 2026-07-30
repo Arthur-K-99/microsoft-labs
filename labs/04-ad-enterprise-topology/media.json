@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "lab": "04-ad-enterprise-topology",
+  "media": [
+    {
+      "id": "windows-server-2025",
+      "type": "iso",
+      "role": "server",
+      "providesParentDisks": [
+        "Win2025_G2.vhdx",
+        "Win2025Core_G2.vhdx"
+      ],
+      "fileName": "en-us_windows_server_2025_updated_june_2026_x64_dvd_a2d68429.iso",
+      "sha256": "a12d94c66b92a3563a45e1edbc99861da5a46069bf0e6748d9000a47835d9be9",
+      "product": "Windows Server 2025",
+      "edition": "Datacenter",
+      "architecture": "x64",
+      "language": "en-US",
+      "build": "26100",
+      "servicing": "June 2026"
+    }
+  ]
+}
